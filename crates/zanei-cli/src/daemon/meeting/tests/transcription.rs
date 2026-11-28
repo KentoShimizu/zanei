@@ -1,0 +1,213 @@
+use std::{
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
+
+use serde_json::{Value, json};
+use zanei_core::{
+    RawEvent,
+    config::Config,
+    meeting::{MeetingRequest, MeetingState},
+    schema::EventData,
+    store::DaemonState,
+};
+
+use super::{super::super::pipeline::Pipeline, Harness, READY, RECORDING, ZOOM, start};
+
+/// A call offered at 0 s and accepted, with the host lines until one of type `until`.
+fn recording(on_start: Option<&str>, until: &str) -> (Harness, Value, Vec<Value>) {
+    let mut harness = Harness::new(Some(READY));
+    if let Some(on_start) = on_start {
+        harness.write("on_start", on_start);
+    }
+    let call_id = harness.offered(ZOOM, None, 0);
+    let record = MeetingRequest::Record(call_id.clone());
+    harness.meeting.handle(record, harness.now(5));
+    let lines = harness.wait(5, |lines| lines.iter().any(|line| line["type"] == until));
+    assert_eq!(lines[0]["type"], "recording", "{lines:?}");
+    (harness, json!(call_id), lines)
+}
+
+fn stopped(harness: &mut Harness, at: u64) -> String {
+    let lines = harness.wait(at, |lines| {
+        lines.iter().any(|line| line["type"] == "recording_stopped")
+    });
+    lines.last().expect("line")["reason"]
+        .as_str()
+        .expect("reason")
+        .to_owned()
+}
+
+impl Harness {
+    fn write(&self, name: &str, content: &str) {
+        fs::write(self.directory.path().join(name), content).expect("helper file");
+    }
+
+    fn commands(&self) -> String {
+        fs::read_to_string(self.directory.path().join("commands")).unwrap_or_default()
+    }
+}
+
+#[test]
+fn an_accepted_call_is_recorded_through_the_pipeline_until_the_user_stops_it() {
+    let (mut harness, call_id, _) = recording(None, "recording");
+    let commands = harness.commands();
+    assert!(
+        commands.contains(&format!(
+            r#"{{"type":"start","call_id":{call_id},"pids":[42],"locale":"ja-JP"}}"#
+        )),
+        "{commands}"
+    );
+    let sent: Vec<RawEvent> = harness.events.try_iter().collect();
+    assert_eq!(
+        sent.iter()
+            .map(|raw| raw.event_type.as_str())
+            .collect::<Vec<_>>(),
+        ["transcript.start", "transcript.segment"]
+    );
+    assert_eq!(
+        sent[0].window,
+        start(ZOOM, None).window,
+        "the call's window names the start"
+    );
+    assert!(
+        matches!(&sent[1].data, EventData::TranscriptSegment(segment) if segment.text.as_deref() == Some("hello"))
+    );
+    assert!(matches!(
+        harness.meeting.report().state,
+        MeetingState::Recording { .. }
+    ));
+
+    let stop = MeetingRequest::Stop(serde_json::from_value(call_id.clone()).expect("call id"));
+    harness.meeting.handle(stop, harness.now(6));
+    assert_eq!(stopped(&mut harness, 6), "user_stopped");
+    assert_eq!(harness.sent(), ["transcript.stop UserStopped"]);
+    assert_eq!(harness.meeting.report().state, MeetingState::Idle);
+    // The call goes on, but it is not offered or recorded again.
+    assert_eq!(
+        harness.refusal(&serde_json::from_value(call_id).expect("call id")),
+        "not_active"
+    );
+}
+
+#[test]
+fn the_helper_stopping_on_its_own_is_the_users_stop_and_its_failures_are_not() {
+    for (on_start, reason, stop) in [
+        (
+            r#"echo '{"type":"stopped"}'"#,
+            "user_stopped",
+            "UserStopped",
+        ),
+        ("exit 3", "capture_failed", "CaptureFailed"),
+        ("echo not-json", "capture_failed", "CaptureFailed"),
+        (
+            r#"echo '{"type":"failed","reason":"transcriber_failed"}'"#,
+            "transcriber_failed",
+            "TranscriberFailed",
+        ),
+    ] {
+        let on_start = format!("echo '{RECORDING}'; {on_start}");
+        let (harness, _, lines) = recording(Some(&on_start), "recording_stopped");
+        assert_eq!(lines.last().expect("stop")["reason"], reason, "{on_start}");
+        assert_eq!(
+            harness.sent(),
+            [
+                "transcript.start".to_owned(),
+                format!("transcript.stop {stop}")
+            ]
+        );
+        assert_eq!(harness.meeting.report().state, MeetingState::Idle);
+    }
+}
+
+#[test]
+fn a_pause_or_an_exclusion_stops_transcription_with_its_reason() {
+    let excluded = Config::from_toml(&format!(
+        "[capture]\nsources = [\"transcript\"]\n[filter]\nexclude_apps = [\"{ZOOM}\"]"
+    ))
+    .expect("config");
+    for (reason, stop) in [("paused", "Paused"), ("excluded", "Excluded")] {
+        let (mut harness, _, _) = recording(None, "recording");
+        harness.sent();
+        match reason {
+            "paused" => harness.meeting.set_paused(true, harness.now(6)),
+            _ => harness.meeting.reconfigure(&excluded, harness.now(6)),
+        }
+        assert_eq!(stopped(&mut harness, 6), reason);
+        assert_eq!(harness.sent(), [format!("transcript.stop {stop}")]);
+        assert!(
+            harness.meeting.calls.is_empty(),
+            "the call ends with its transcription"
+        );
+    }
+}
+
+#[test]
+fn a_helper_that_does_not_stop_is_killed_after_five_seconds() {
+    let (mut harness, call_id, _) = recording(None, "recording");
+    harness.write("on_stop", ":");
+    let stop = MeetingRequest::Stop(serde_json::from_value(call_id).expect("call id"));
+    harness.meeting.handle(stop, harness.now(10));
+    harness.at(14, []);
+    assert!(harness.lines().is_empty());
+    harness.at(15, []);
+    assert_eq!(harness.lines()[0]["reason"], "user_stopped");
+}
+
+#[test]
+fn a_call_whose_start_the_pipeline_cannot_take_records_nothing_more() {
+    let mut harness = Harness::new(Some(READY));
+    harness.meeting.events = std::sync::mpsc::sync_channel(0).0;
+    let call_id = harness.offered(ZOOM, None, 0);
+    harness
+        .meeting
+        .handle(MeetingRequest::Record(call_id), harness.now(5));
+    let lines = harness.wait(5, |lines| !lines.is_empty());
+    assert_eq!(
+        (&lines[0]["type"], &lines[0]["reason"]),
+        (&json!("recording_stopped"), &json!("capture_failed"))
+    );
+    assert_eq!(
+        harness.meeting.dropped(),
+        1,
+        "only the start was offered to the pipeline"
+    );
+}
+
+#[test]
+fn a_pause_stops_transcription_while_a_failing_store_holds_the_flush() {
+    let (mut harness, _, _) = recording(None, "recording");
+    let healthy = Arc::new(AtomicBool::new(false));
+    let pipeline =
+        Pipeline::failing_store(&Config::default(), Arc::clone(&healthy)).expect("pipeline");
+    pipeline
+        .heartbeat(DaemonState::default())
+        .expect("a write that fails");
+    while pipeline.store_health().expect("health").accepts_intake() {
+        std::thread::yield_now();
+    }
+
+    harness.meeting.set_paused(true, Instant::now());
+    let mut stopped = Vec::new();
+    pipeline
+        .flush_while(|| {
+            harness.meeting.tick(Instant::now());
+            stopped.extend(harness.lines());
+            if !stopped.is_empty() && !healthy.swap(true, Ordering::Relaxed) {
+                let later = Instant::now() + std::time::Duration::from_secs(60);
+                pipeline.retry_store_at(later).expect("recover the store");
+            }
+        })
+        .expect("flush after the store recovers");
+
+    assert_eq!(stopped[0]["reason"], "paused", "{stopped:?}");
+    assert!(
+        harness
+            .sent()
+            .contains(&"transcript.stop Paused".to_owned())
+    );
+}

@@ -263,13 +263,18 @@ It is offered unless the filters exclude it, recording is paused, another call i
 {"type":"call_detected","call_id":"call_01JD…","app":{"name":"zoom.us","bundle_id":"us.zoom.xos"},"site":null,"expires_at":"2026-11-28T01:04:03.000Z"}
 {"type":"call_closed","call_id":"call_01JD…","reason":"expired"}
 {"type":"record_refused","call_id":"call_01JD…","reason":"busy"}
+{"type":"recording","call_id":"call_01JD…","app":{"name":"zoom.us","bundle_id":"us.zoom.xos"},"started_at":"2026-11-28T01:04:10.000Z"}
+{"type":"recording_stopped","call_id":"call_01JD…","reason":"user_stopped"}
 ```
 
 `site` is the meeting site's host for a call in a browser. `call_closed` hides the offer: after
 `expired` (120 seconds) the call goes on and `record` still works; after `call_ended` (60 seconds
 without microphone use, or the app quit), `paused`, or `excluded` the call is over.
 `record_refused` reasons: `not_active`, `excluded`, `paused`, `busy`, `permission_missing`,
-`unavailable`. Calls end with the recorder.
+`unavailable`. After an accepted `record`, `recording` says transcription runs;
+`recording_stopped` ends it (also when the helper failed before `recording`) with a
+`transcript.stop` reason, and the call is then not offered or recorded again. Calls end with the
+recorder.
 
 After the recorder reports that it is alive, background `start` rereads the recorder's permission snapshot once per second for up to 20 seconds while it remains pending. At the 5-second mark, it prints `Waiting for the recorder's permission check...` once to stderr unless `--quiet` is set. If the snapshot becomes available with all required permissions granted, `start` prints the normal success message and, when eligible, asks the `capture.text_content` opt-in question. If it reports missing required permissions, `start` prints the same granting guidance as `doctor` and exits with **code 3**. Only when the snapshot is still pending after 20 seconds does `start` report that the recorder is still waiting for the macOS permission dialogs. It notes that dialogs may take a moment to appear and advises running `zanei doctor --fix` if none are visible, then exits with **code 0** because the recorder is alive. The recorder remains running; after granting permissions, run `zanei stop && zanei start` and confirm with `zanei doctor`. `--foreground` runs the same recorder startup request logic in the foreground process.
 

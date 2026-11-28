@@ -139,8 +139,8 @@ pub fn run_daemon(
     )?;
     let writer = Arc::new(Mutex::new(writer));
     let paired = PairedUses::new(&open_uses);
-    let (mut meeting, tap) = Meeting::start(&config, host_events, &executable, &writer)?;
-    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired, tap)?;
+    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired)?;
+    let mut meeting = Meeting::start(&config, host_events, &mut pipeline, &writer)?;
     let mut paused = false;
     let _main_thread_observers = main_thread_observers;
     main_thread::run(main_run_loop, "daemon-runtime", move || {
@@ -408,8 +408,8 @@ impl ActiveDaemon<'_> {
                 let retention_promoted = match self.config_watcher.reload_if_changed() {
                     Ok(Some(config)) => {
                         let previous_capabilities = self.collectors.required_capabilities();
+                        self.meeting.reconfigure(&config, Instant::now());
                         self.replace_filter(&config.filter)?;
-                        self.meeting.reconfigure(&config);
                         queue_permission_expansion(
                             &previous_capabilities,
                             &self.collectors.required_capabilities(),
@@ -487,10 +487,11 @@ impl ActiveDaemon<'_> {
     fn update_pause_state(&mut self) -> Result<(), DaemonError> {
         let status = self.reader.status()?;
         let requested = normalize_pause_request(self.writer, status.paused_until.as_deref())?;
+        self.meeting.set_paused(requested, Instant::now());
         match (requested, *self.paused) {
             (true, false) => {
                 self.collectors.stop();
-                self.pipeline.flush()?;
+                self.meeting.flush(self.pipeline)?;
                 *self.paused = true;
             }
             (false, true) => {
@@ -501,7 +502,6 @@ impl ActiveDaemon<'_> {
             }
             _ => {}
         }
-        self.meeting.set_paused(*self.paused);
         Ok(())
     }
 

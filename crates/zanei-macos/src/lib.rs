@@ -20,6 +20,8 @@ pub mod eventtap;
 pub mod focus_context;
 #[cfg(target_os = "macos")]
 mod focused_field;
+#[cfg(target_os = "macos")]
+pub mod host_time;
 mod input_source;
 #[cfg(target_os = "macos")]
 pub mod main_run_loop;

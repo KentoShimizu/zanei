@@ -4,7 +4,10 @@
 use std::io::{self, Write};
 
 use serde::Serialize;
-use zanei_core::{meeting::CallApp, schema::CallId};
+use zanei_core::{
+    meeting::CallApp,
+    schema::{CallId, TranscriptStopReason},
+};
 
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -24,6 +27,16 @@ pub(super) enum HostEvent {
     RecordRefused {
         call_id: CallId,
         reason: RefuseReason,
+    },
+    Recording {
+        call_id: CallId,
+        app: CallApp,
+        started_at: String,
+    },
+    /// Also ends a `record` whose helper failed before it reported `recording`.
+    RecordingStopped {
+        call_id: CallId,
+        reason: TranscriptStopReason,
     },
 }
 

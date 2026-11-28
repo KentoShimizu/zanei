@@ -1,15 +1,18 @@
 //! Call transcription in the recorder: calls detected from audio input are offered for consent
-//! to the host that started the recorder with `--host-events`, which answers with `zanei meeting`
-//! requests. The heartbeat reports the offer and the helper's availability.
+//! to the host that started the recorder with `--host-events`, and a call the user accepts is
+//! transcribed by the `zanei-meeting` helper (see `transcribe`).
+//! The heartbeat reports the offer, the transcription, and the helper's availability.
 
 mod helper;
 mod host;
+mod session;
+mod transcribe;
 
 use std::{
     collections::BTreeMap,
     io,
-    path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, Sender},
+    path::PathBuf,
+    sync::mpsc::{Receiver, SyncSender},
     time::{Duration, Instant},
 };
 
@@ -23,11 +26,15 @@ use zanei_core::{
     },
     normalize::{format_timestamp, normalize},
     privacy::{PrivacyFilter, UseKey, host_in_domains, website_host},
-    schema::{CallId, EventData},
+    schema::{CallId, EventData, TranscriptStopReason},
 };
 
-use super::{DaemonError, pipeline::SharedStoreWriter};
+use super::{
+    DaemonError,
+    pipeline::{Pipeline, SharedStoreWriter},
+};
 use host::{CloseReason, HostEvent, HostOutput, RefuseReason};
+use session::Session;
 
 /// Microphone use this long makes a call (the same value as the microphone hook's).
 const DETECT_AFTER: Duration = Duration::from_secs(5);
@@ -46,12 +53,57 @@ struct Call {
     start: RawEvent,
     phase: Phase,
     input_stopped: Option<Instant>,
+    /// The call is over; it goes once its transcription has stopped.
+    gone: bool,
 }
 
 enum Phase {
-    Holding { since: Instant },
-    AwaitingConsent { until: Instant, expires_at: String },
+    Holding {
+        since: Instant,
+    },
+    AwaitingConsent {
+        until: Instant,
+        expires_at: String,
+    },
     NotRecording,
+    /// The helper was told to start; `started_at` is set once it reports `recording`.
+    Transcribing {
+        locale: String,
+        started_at: Option<String>,
+    },
+    Stopping {
+        reason: TranscriptStopReason,
+        deadline: Instant,
+        started_at: Option<String>,
+    },
+    /// Transcription stopped while the call goes on; the call is not offered again.
+    Ended,
+}
+
+/// Why a call ends before its transcription, if any, has stopped.
+#[derive(Clone, Copy)]
+enum End {
+    CallEnded,
+    Paused,
+    Excluded,
+}
+
+impl End {
+    const fn close_reason(self) -> CloseReason {
+        match self {
+            Self::CallEnded => CloseReason::CallEnded,
+            Self::Paused => CloseReason::Paused,
+            Self::Excluded => CloseReason::Excluded,
+        }
+    }
+
+    const fn stop_reason(self) -> TranscriptStopReason {
+        match self {
+            Self::CallEnded => TranscriptStopReason::CallEnded,
+            Self::Paused => TranscriptStopReason::Paused,
+            Self::Excluded => TranscriptStopReason::Excluded,
+        }
+    }
 }
 
 pub(crate) struct Meeting {
@@ -63,27 +115,45 @@ pub(crate) struct Meeting {
     status: Option<HelperStatus>,
     /// `audio_input.*` and `app.terminate` events as collectors produced them, before any gate.
     signals: Receiver<RawEvent>,
+    /// The pipeline, which judges `transcript.*` events as it judges any other.
+    events: SyncSender<RawEvent>,
     calls: BTreeMap<UseKey, Call>,
+    session: Option<(UseKey, Session)>,
     paused: bool,
+    dropped: u64,
     problem: Option<String>,
 }
 
 impl Meeting {
     /// With `host_events`, offers go to stdout. The requests queued for an earlier recorder are
     /// dropped: they name its calls, and the CLI queues nothing without a running recorder.
-    /// The sender is for the pipeline's call signals, only while `transcript` is a source.
     pub(crate) fn start(
         config: &Config,
         host_events: bool,
-        executable: &Path,
+        pipeline: &mut Pipeline,
         writer: &SharedStoreWriter,
-    ) -> Result<(Self, Option<Sender<RawEvent>>), DaemonError> {
+    ) -> Result<Self, DaemonError> {
         take_requests(writer)?;
-        let (sender, signals) = mpsc::channel();
+        let events = pipeline.sender().clone();
+        let signals = pipeline.take_call_signals();
+        let signals = signals.unwrap_or_else(|| std::sync::mpsc::channel().1);
         let host = host_events.then(|| Box::new(io::stdout()) as HostOutput);
-        let meeting = Self::new(config, host, helper::locate(executable), signals);
-        let tap = meeting.enabled.then_some(sender);
-        Ok((meeting, tap))
+        let executable = crate::executable::current().map_err(DaemonError::CurrentExecutable)?;
+        let helper = helper::locate(&executable);
+        Ok(Self::new(config, host, helper, signals, events))
+    }
+
+    /// A recorder without a host or a helper, whose transcript events go nowhere.
+    #[cfg(test)]
+    pub(crate) fn off(config: &Config) -> Self {
+        let signals = std::sync::mpsc::channel().1;
+        Self::new(
+            config,
+            None,
+            None,
+            signals,
+            std::sync::mpsc::sync_channel(0).0,
+        )
     }
 
     fn new(
@@ -91,6 +161,7 @@ impl Meeting {
         host: Option<HostOutput>,
         helper: Option<PathBuf>,
         signals: Receiver<RawEvent>,
+        events: SyncSender<RawEvent>,
     ) -> Self {
         let mut meeting = Self {
             enabled: config.capture.sources.contains(&CaptureSource::Transcript),
@@ -100,8 +171,11 @@ impl Meeting {
             helper,
             status: None,
             signals,
+            events,
             calls: BTreeMap::new(),
+            session: None,
             paused: false,
+            dropped: 0,
             problem: None,
         };
         meeting.refresh_status();
@@ -115,7 +189,19 @@ impl Meeting {
                 app: call.app.clone(),
                 expires_at: expires_at.clone(),
             }),
-            Phase::Holding { .. } | Phase::NotRecording => None,
+            Phase::Transcribing {
+                started_at: Some(started_at),
+                ..
+            }
+            | Phase::Stopping {
+                started_at: Some(started_at),
+                ..
+            } => Some(MeetingState::Recording {
+                call_id: call.id.clone(),
+                app: call.app.clone(),
+                started_at: started_at.clone(),
+            }),
+            _ => None,
         });
         MeetingReport {
             availability: self.availability(),
@@ -127,49 +213,72 @@ impl Meeting {
         self.problem.as_deref()
     }
 
+    /// Transcript events the pipeline queue had no room for.
+    pub(crate) const fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
     pub(crate) fn tick(&mut self, now: Instant) {
         while let Ok(raw) = self.signals.try_recv() {
             self.signal(raw, now);
+        }
+        while let Some(event) = self
+            .session
+            .as_ref()
+            .and_then(|(_, session)| session.try_recv())
+        {
+            self.session_event(event);
         }
         for key in self.calls.keys().cloned().collect::<Vec<_>>() {
             self.advance(&key, now);
         }
     }
 
+    /// Flushes `pipeline` while transcription goes on: a stop a pause began still reaches the
+    /// helper and its deadline while a failing store holds the flush.
+    pub(crate) fn flush(&mut self, pipeline: &Pipeline) -> Result<(), DaemonError> {
+        pipeline.flush_while(|| self.tick(Instant::now()))
+    }
+
     /// Handles the queued `zanei meeting` requests, taken out under the store lock and handled
     /// after it, since a request can run the helper.
     pub(crate) fn serve(&mut self, writer: &SharedStoreWriter) -> Result<(), DaemonError> {
         for request in take_requests(writer)? {
-            self.handle(request);
+            self.handle(request, Instant::now());
         }
         Ok(())
     }
 
-    fn handle(&mut self, request: MeetingRequest) {
+    fn handle(&mut self, request: MeetingRequest, now: Instant) {
         match request {
             MeetingRequest::Record(call_id) => {
                 if let Err(reason) = self.record(&call_id) {
                     self.emit(HostEvent::RecordRefused { call_id, reason });
                 }
             }
-            // Nothing is transcribed yet that a stop could end, or that `prepare` could prepare.
-            MeetingRequest::Stop(_) | MeetingRequest::Prepare => {}
+            MeetingRequest::Stop(call_id) => {
+                if let Some(key) = self.find(&call_id) {
+                    self.begin_stop(&key, TranscriptStopReason::UserStopped, now);
+                }
+            }
+            // Asking for permissions and the speech model is the next change.
+            MeetingRequest::Prepare => {}
         }
     }
 
     /// A pause ends every call; after it, a call is offered again only when its app starts
     /// using input again.
-    pub(crate) fn set_paused(&mut self, paused: bool) {
+    pub(crate) fn set_paused(&mut self, paused: bool, now: Instant) {
         self.paused = paused;
         if paused {
             for key in self.calls.keys().cloned().collect::<Vec<_>>() {
-                self.end(&key, CloseReason::Paused);
+                self.end(&key, End::Paused, now);
             }
         }
     }
 
     /// Applies `[meeting]` and the filters; a call they no longer admit ends as excluded.
-    pub(crate) fn reconfigure(&mut self, config: &Config) {
+    pub(crate) fn reconfigure(&mut self, config: &Config, now: Instant) {
         let locale_changed = self.config.locale != config.meeting.locale;
         self.config = config.meeting.clone();
         self.filter = PrivacyFilter::new(config.filter.clone());
@@ -178,7 +287,7 @@ impl Meeting {
         }
         for key in self.calls.keys().cloned().collect::<Vec<_>>() {
             if self.eligible(&self.calls[&key].start).is_none() {
-                self.end(&key, CloseReason::Excluded);
+                self.end(&key, End::Excluded, now);
             }
         }
     }
@@ -215,6 +324,7 @@ impl Meeting {
                         start: raw,
                         phase: Phase::Holding { since: now },
                         input_stopped: None,
+                        gone: false,
                     };
                     self.calls.insert(key, call);
                 }
@@ -226,7 +336,7 @@ impl Meeting {
                     call.input_stopped.get_or_insert(now);
                 }
             }
-            (EventData::AppTerminate(_), Some(_)) => self.end(&key, CloseReason::CallEnded),
+            (EventData::AppTerminate(_), Some(_)) => self.end(&key, End::CallEnded, now),
             _ => {}
         }
     }
@@ -263,7 +373,8 @@ impl Meeting {
             .input_stopped
             .is_some_and(|stopped| now >= stopped + END_AFTER)
         {
-            return self.end(key, CloseReason::CallEnded);
+            call.input_stopped = None;
+            return self.end(key, End::CallEnded, now);
         }
         match call.phase {
             Phase::Holding { since } if now >= since + DETECT_AFTER => self.detect(key, now),
@@ -275,6 +386,9 @@ impl Meeting {
                     reason: CloseReason::Expired,
                 });
             }
+            Phase::Stopping {
+                reason, deadline, ..
+            } if now >= deadline => self.finish(key, reason),
             _ => {}
         }
     }
@@ -312,6 +426,11 @@ impl Meeting {
 
     fn record(&mut self, call_id: &CallId) -> Result<(), RefuseReason> {
         let key = self.find(call_id).ok_or(RefuseReason::NotActive)?;
+        match self.calls[&key].phase {
+            Phase::AwaitingConsent { .. } | Phase::NotRecording => {}
+            Phase::Transcribing { .. } | Phase::Stopping { .. } => return Err(RefuseReason::Busy),
+            Phase::Holding { .. } | Phase::Ended => return Err(RefuseReason::NotActive),
+        }
         if self.paused {
             return Err(RefuseReason::Paused);
         }
@@ -324,34 +443,52 @@ impl Meeting {
         // Permissions can change at any time; recheck them before every recording.
         self.refresh_status();
         match self.availability() {
+            MeetingAvailability::Available => self.transcribe(&key),
             MeetingAvailability::ActionRequired(actions)
                 if actions.contains(&MeetingAction::Microphone)
                     || actions.contains(&MeetingAction::AudioCapture) =>
             {
                 Err(RefuseReason::PermissionMissing)
             }
-            // Running the helper for a call is the next change; until then nothing records.
             _ => Err(RefuseReason::Unavailable),
         }
     }
 
-    fn end(&mut self, key: &UseKey, reason: CloseReason) {
-        let Some(call) = self.calls.remove(key) else {
+    fn end(&mut self, key: &UseKey, end: End, now: Instant) {
+        let Some(call) = self.calls.get_mut(key) else {
             return;
         };
-        if !matches!(call.phase, Phase::Holding { .. }) {
-            self.emit(HostEvent::CallClosed {
-                call_id: call.id,
-                reason,
-            });
+        call.gone = true;
+        match call.phase {
+            Phase::Transcribing { .. } => self.begin_stop(key, end.stop_reason(), now),
+            Phase::Stopping { .. } => {}
+            Phase::AwaitingConsent { .. } | Phase::NotRecording => {
+                let call_id = call.id.clone();
+                self.calls.remove(key);
+                let reason = end.close_reason();
+                self.emit(HostEvent::CallClosed { call_id, reason });
+            }
+            Phase::Holding { .. } | Phase::Ended => drop(self.calls.remove(key)),
         }
     }
 
-    /// Whether a call other than `key` holds the one offer at a time.
+    /// Whether a call other than `key` holds the one offer or transcription at a time.
     fn busy(&self, key: &UseKey) -> bool {
         self.calls.iter().any(|(other, call)| {
-            other != key && matches!(call.phase, Phase::AwaitingConsent { .. })
+            other != key
+                && matches!(
+                    call.phase,
+                    Phase::AwaitingConsent { .. }
+                        | Phase::Transcribing { .. }
+                        | Phase::Stopping { .. }
+                )
         })
+    }
+
+    fn set_phase(&mut self, key: &UseKey, phase: Phase) {
+        if let Some(call) = self.calls.get_mut(key) {
+            call.phase = phase;
+        }
     }
 
     fn find(&self, call_id: &CallId) -> Option<UseKey> {

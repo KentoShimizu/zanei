@@ -74,7 +74,8 @@ impl ActiveDaemon<'_> {
             events_dropped: self
                 .base_dropped
                 .saturating_add(collector_health.dropped)
-                .saturating_add(self.pipeline.dropped()),
+                .saturating_add(self.pipeline.dropped())
+                .saturating_add(self.meeting.dropped()),
             last_event_ts: self.last_status.last_event_ts.clone(),
             degraded,
             collector_failures: merge_collector_failures(

@@ -261,13 +261,17 @@ pause の唯一の source of truth はストアです。`--paused` は launch ag
 {"type":"call_detected","call_id":"call_01JD…","app":{"name":"zoom.us","bundle_id":"us.zoom.xos"},"site":null,"expires_at":"2026-11-28T01:04:03.000Z"}
 {"type":"call_closed","call_id":"call_01JD…","reason":"expired"}
 {"type":"record_refused","call_id":"call_01JD…","reason":"busy"}
+{"type":"recording","call_id":"call_01JD…","app":{"name":"zoom.us","bundle_id":"us.zoom.xos"},"started_at":"2026-11-28T01:04:10.000Z"}
+{"type":"recording_stopped","call_id":"call_01JD…","reason":"user_stopped"}
 ```
 
 `site` はブラウザでの通話なら会議サイトの host です。`call_closed` は確認を消します。`expired`
 （120 秒）のあとも通話は続き `record` は通ります。`call_ended`（マイクを 60 秒使っていない、または
 app が終了した）、`paused`、`excluded` のあとは通話は終わりです。`record_refused` の理由は
-`not_active`、`excluded`、`paused`、`busy`、`permission_missing`、`unavailable`。通話は recorder と
-一緒に終わります。
+`not_active`、`excluded`、`paused`、`busy`、`permission_missing`、`unavailable`。通った `record` の
+あとは `recording` が文字起こしの開始、`recording_stopped` がその終わりで（`recording` の前に helper
+が失敗したときも出る）、理由は `transcript.stop` と同じです。その通話はそれ以後、確認も録音もしません。
+通話は recorder と一緒に終わります。
 
 recorder が生存を報告した後、バックグラウンド `start` は権限 snapshot が Pending の間、1 秒間隔で最大 20 秒再読み込みします。5 秒経過時点で、`--quiet` でなければ stderr に `Waiting for the recorder's permission check...` を 1 回だけ表示します。snapshot が確定した場合、必要権限がすべて granted なら通常の成功メッセージを表示し、条件を満たせば `capture.text_content` の opt-in を確認します。必要権限が不足していれば `doctor` と同じ付与手順を表示し、**終了コード 3** で終了します。20 秒後も snapshot が Pending の場合に限り、recorder が macOS の権限ダイアログへの応答を待っていると案内します。ダイアログの表示には時間がかかる場合があり、何も表示されていなければ `zanei doctor --fix` を実行するよう案内し、recorder は生存しているため **終了コード 0** で終了します。recorder は動作を継続します。権限を付与した後、`zanei stop && zanei start` を実行し、`zanei doctor` で確認してください。`--foreground` も同じ recorder 起動時の要求ロジックを前面プロセスで実行します。
 
