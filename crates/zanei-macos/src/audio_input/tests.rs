@@ -24,6 +24,7 @@ const CHROME_HELPER: i64 = 21;
 const CHROME_OTHER_HELPER: i64 = 22;
 const SLACK: i64 = 30;
 const SPEECH: i64 = 40;
+const TRANSCRIPTION_HELPER: i64 = 50;
 const MEET: &str = "https://meet.google.com/abc-defg-hij";
 
 enum Step {
@@ -150,6 +151,7 @@ fn process(pid: i64, responsible_pid: Option<i64>) -> InputProcess {
         pid,
         bundle_id: None,
         responsible_pid,
+        parent_pid: Some(1),
     }
 }
 
@@ -390,6 +392,7 @@ fn a_use_the_capture_policy_denies_writes_no_start() {
         pid: SPEECH,
         bundle_id: Some("com.apple.CoreSpeech".to_owned()),
         responsible_pid: Some(SPEECH),
+        parent_pid: Some(1),
     };
 
     let batches = run_steps(
@@ -426,6 +429,7 @@ fn input_is_attributed_to_the_app_that_owns_the_process() {
         pid: SPEECH,
         bundle_id: Some("com.apple.CoreSpeech".to_owned()),
         responsible_pid: Some(SPEECH),
+        parent_pid: Some(1),
     };
 
     assert_eq!(app(process(CHROME_HELPER, Some(CHROME))), chrome);
@@ -435,5 +439,30 @@ fn input_is_attributed_to_the_app_that_owns_the_process() {
     assert_eq!(
         app(speech),
         r#"corespeechd Some("com.apple.CoreSpeech") Some(40)"#
+    );
+}
+
+#[test]
+fn the_recorders_own_children_are_no_use() {
+    // The transcription helper, which macOS holds the app that started the recorder (here
+    // Slack) responsible for.
+    let helper = InputProcess {
+        parent_pid: Some(i64::from(std::process::id())),
+        ..process(TRANSCRIPTION_HELPER, Some(SLACK))
+    };
+
+    let batches = run_steps(
+        vec![helper.clone()],
+        vec![Step::Input(vec![helper, process(ZOOM, Some(ZOOM))])],
+        OpenUses::default(),
+    );
+
+    assert_eq!(
+        batches,
+        [
+            vec![],
+            vec!["audio_input.start zoom.us"],
+            vec!["audio_input.stop zoom.us"],
+        ]
     );
 }

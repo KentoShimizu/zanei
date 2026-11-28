@@ -81,7 +81,7 @@ pub enum TranscriptStopReason {
 pub struct TranscriptStartData {
     pub call_id: CallId,
     pub locale: String,
-    /// The meeting site's host for a call in a browser; never a URL.
+    /// The host of the page for a call in a browser; never a URL.
     #[serde(deserialize_with = "deserialize_required_nullable")]
     pub site: Option<String>,
 }

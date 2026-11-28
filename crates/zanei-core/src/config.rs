@@ -38,6 +38,15 @@ pub const PRIVATE_WINDOW_UNDETECTABLE_BROWSER_BUNDLE_IDS: [&str; 6] = [
     "company.thebrowser.Browser",
 ];
 
+/// Whether `bundle_id` is a known web browser: Chrome, whose private windows Zanei detects, or
+/// one of the browsers whose private windows it cannot detect.
+#[must_use]
+pub fn is_web_browser(bundle_id: &str) -> bool {
+    std::iter::once(crate::privacy::CHROME_BUNDLE_ID)
+        .chain(PRIVATE_WINDOW_UNDETECTABLE_BROWSER_BUNDLE_IDS)
+        .any(|browser| browser.eq_ignore_ascii_case(bundle_id))
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CaptureSource {

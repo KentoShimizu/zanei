@@ -178,6 +178,7 @@ struct InputProcess {
     pid: i64,
     bundle_id: Option<String>,
     responsible_pid: Option<i64>,
+    parent_pid: Option<i64>,
 }
 
 /// What ended a wait for changes.
@@ -263,6 +264,7 @@ impl AudioInputSystem for NativeAudioInput {
                 pid: i64::from(process.pid),
                 bundle_id: process.bundle_id,
                 responsible_pid: audio_process::responsible_pid(process.pid).map(i64::from),
+                parent_pid: audio_process::parent_pid(process.pid).map(i64::from),
             });
         Some(processes.collect())
     }
@@ -406,7 +408,13 @@ fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output
         return;
     };
     let apps = system.running_applications();
+    let recorder = i64::from(std::process::id());
     let mut current = BTreeMap::new();
+    // The recorder's children are its own: the transcription helper's microphone, which macOS
+    // attributes to whatever app is responsible for the recorder, is no use by that app.
+    let processes = processes
+        .into_iter()
+        .filter(|process| process.parent_pid != Some(recorder));
     for process in processes {
         if let Some(app) = attribute(&process, &apps, |pid| system.executable(pid)) {
             current.entry(UseKey::of(&app)).or_insert(app);

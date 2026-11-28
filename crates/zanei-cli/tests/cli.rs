@@ -517,7 +517,7 @@ fn config_init_creates_a_complete_template_and_never_overwrites() {
             .lines()
             .filter(|line| line.starts_with("# "))
             .count(),
-        20
+        18
     );
 
     let sentinel = "# keep this existing file\n";

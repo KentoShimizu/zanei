@@ -308,10 +308,9 @@ zanei config set capture.content_snapshot true.
 ### host への出来事
 
 `--host-events` を付けると、stdout にはこの行（1 行 1 JSON）だけが出ます。`transcript` が
-[記録の源](/ja/reference/config#capture) にあるとき、`meeting.call_apps` の app、または
-`meeting.call_sites` の host（サブドメインを含む）を開いた Chrome か Safari が、マイクを 5 秒続けて
-使うと通話になります。filter の除外、一時停止中、別の通話を確認中、[`status --json`](#status) の
-`meeting.availability` が `available` でない、のどれでもなければ確認を求めます。host は
+[記録の源](/ja/reference/config#capture) にあるとき、app がマイクを 5 秒続けて使うと通話になります。
+ブラウザでは Chrome と Safari だけです。filter の除外、一時停止中、別の通話を確認中、
+[`status --json`](#status) の `meeting.availability` が `available` でない、のどれでもなければ確認を求めます。host は
 [`meeting record`](#meeting) で答えます。
 
 ```json
@@ -322,7 +321,7 @@ zanei config set capture.content_snapshot true.
 {"type":"recording_stopped","call_id":"call_01JD…","reason":"user_stopped"}
 ```
 
-`site` はブラウザでの通話なら会議サイトの host です。`call_closed` は確認を消します。`expired`
+`site` はブラウザでの通話ならそのページの host です。`call_closed` は確認を消します。`expired`
 （120 秒）のあとも通話は続き `record` は通ります。`call_ended`（マイクを 60 秒使っていない、または
 app が終了した）、`paused`、`excluded` のあとは通話は終わりです。`record_refused` の理由は
 `not_active`、`excluded`、`paused`、`busy`、`permission_missing`、`unavailable`。通った `record` の

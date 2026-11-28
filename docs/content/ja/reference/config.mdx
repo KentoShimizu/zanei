@@ -59,9 +59,7 @@ include_only_websites = []
 batch_interval_s = 5
 retention_hours = 48            # 既定では 48 時間で消える
 
-[meeting]                       # 文字起こしを持ちかけてよい通話
-call_apps = ["us.zoom.xos", "com.microsoft.teams2", "com.tinyspeck.slackmacgap", "Cisco-Systems.Spark"]
-call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]
+[meeting]
 # locale = "ja-JP"              # 省くと、macOS の優先する言語のうち対応している最初のもの
 ```
 
@@ -69,7 +67,7 @@ call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.
 
 ## 値の確かめ
 
-省いた項目に既定値を補ってから、値を確かめます。使えるのは下の表の 21 個のキーと、任意の [`[filter.capture_policy]`](#filtercapture_policy) テーブルだけで、それぞれ決まったセクションに書きます。ほかのキーが 1 つでもあると、ファイル全体を受け付けません。`config init` は `meeting.locale` 以外をすべて書き、`[filter.capture_policy]` は書きません。
+省いた項目に既定値を補ってから、値を確かめます。使えるのは下の表の 19 個のキーと、任意の [`[filter.capture_policy]`](#filtercapture_policy) テーブルだけで、それぞれ決まったセクションに書きます。ほかのキーが 1 つでもあると、ファイル全体を受け付けません。`config init` は `meeting.locale` 以外をすべて書き、`[filter.capture_policy]` は書きません。
 
 規則に合わないファイルは受け付けず、設定を読むコマンドはどれも（`config show` と `config edit` を含む）終了コード 1 で終わります。`config set` や `filter` に正しくない値を渡すと、使い方の誤り（終了コード 2）になり、何も保存しません。`config set` で変えられるのは 1 つの値のキー（`capture.text_content`、`capture.content_snapshot`、`output.batch_interval_s`、`output.retention_hours`）だけです。配列のキーは `filter` か手で編集して変えます。
 
@@ -84,8 +82,6 @@ call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.
 | `filter.text_content.exclude_websites`、`filter.text_content.include_only_websites`、`filter.content_snapshot.exclude_websites`、`filter.content_snapshot.include_only_websites` | ドメインのリストと同じ規則。4 つとも既定値は `[]` |
 | `filter.redactors` | `email`、`credit_card`、`token` のうち 0 個以上。重ねて書けない。`email` は選べるが既定では入らない |
 | `output.batch_interval_s`、`output.retention_hours` | 0 より大きい整数（`u64`） |
-| `meeting.call_apps` | bundle ID。ASCII の英数字と `-` からなる部分を `.` で 2 つ以上つないだもの。表示名は受け付けない。空でなく、前後に空白がなく、大文字と小文字を区別せずに重ならないこと |
-| `meeting.call_sites` | `filter.exclude_websites` と同じドメインのリストの規則 |
 | `meeting.locale` | 任意。`ja-JP` や `en-US` のような言語の指定。2〜3 文字の言語の部分に、`-` で区切った 2〜8 文字の英数字の部分が続く |
 | `[filter.capture_policy]` | 任意。既定ではない。書くときは `browser` と `ide` と、その中のキーがすべて必要で、`allowed_apps` だけは省ける。[`[filter.capture_policy]`](#filtercapture_policy) を参照 |
 
@@ -194,12 +190,10 @@ allowed_apps = ["Notes", "Google Chrome"]
 
 ## `[meeting]`
 
-通話の文字起こしは、`capture.sources` に `transcript` があるときにオンです。既定で入っています。この一覧で、レコーダーが文字起こしを持ちかける通話が決まります。`call_apps` の通話アプリか、`call_sites` のホストを開いた Chrome か Safari が、マイクを使ったときです。一覧から外せば、その通話は持ちかけません。`[filter]` の除外が先に効くので、除外したアプリやサイトの通話も持ちかけません。
+通話の文字起こしは、`capture.sources` に `transcript` があるときにオンです。既定で入っています。アプリがマイクを 5 秒使い続けると、その通話を文字起こしするか確認します。ブラウザでの通話は、Chrome と Safari のときだけです。`[filter]` で除外したアプリやサイトでは確認しません。
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `call_apps` | 全体の例にある Zoom、Microsoft Teams、Slack、Webex の bundle ID | 通話アプリの bundle ID |
-| `call_sites` | `["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]` | Chrome と Safari の会議サイトのホスト。サイトのフィルタと同じく末尾がドットの区切りで一致すればよく、サブドメインも含む |
 | `locale` | なし | 文字起こしの言語。省くと、macOS の優先する言語のうち文字起こしが対応している最初のもの |
 
 ## 変更が効くとき

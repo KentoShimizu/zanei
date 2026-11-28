@@ -104,7 +104,7 @@ Zanei は、イベントを整えるときに UTF-8 のバイト数で上限を�
 | `content.snapshot` | ✓ | — | 今の v4: `text`（文字列か、大きさの上限で消したときは null）、`chars`（読み取りの上限を当てたあと、置き換えの前の文字数）、`cutoff`（途中で止めたら `time` / `nodes` / `bytes` / `stopped`、最後まで読めたら null）、`trigger`（`settle` / `refresh` / `focus_out`。`settle` はウィンドウの中でクリック、スクロール、キー入力が止まったあとにも使う）、`source` が `macos.ocr` のときだけ `lines`（下を参照）。保存されていた古い形の読み方は[スキーマの版](#スキーマの版)を参照 |
 | `audio_input.start` | ✓ / — | — | 空。`window` は、音声入力を使い始めたときのそのアプリのウィンドウ（分かるとき） |
 | `audio_input.stop` | — | — | 空 |
-| `transcript.start` | ✓ / — | — | `call_id`、`locale`（`ja-JP` など）、`site`（ブラウザでの通話なら会議サイトのホスト、それ以外は null。URL は持たない）。`window` は通話のウィンドウ（分かるとき） |
+| `transcript.start` | ✓ / — | — | `call_id`、`locale`（`ja-JP` など）、`site`（ブラウザでの通話ならそのページのホスト、それ以外は null。URL は持たない）。`window` は通話のウィンドウ（分かるとき） |
 | `transcript.segment` | — | — | `call_id`、`side`（`self` か `others`。相手が何人でも 1 つの側）、`text`（置き換えのあと。入力内容のフィルタがそのアプリやサイトの本文を外すとき、または大きさの上限を超えたときは null）、`duration_ms`。`ts` は話し始めた時刻 |
 | `transcript.stop` | — | — | `call_id`、`reason`: `user_stopped`、`call_ended`、`paused`、`excluded`、`permission_lost`、`capture_failed`、`transcriber_failed`、`shutdown`、`interrupted`（レコーダーが止めずに終わり、次の起動でその通話を閉じた） |
 

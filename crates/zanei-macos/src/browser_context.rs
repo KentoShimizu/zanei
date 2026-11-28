@@ -70,7 +70,7 @@ pub fn required_browser_targets(
                 bundle_id: Some(target.bundle_id().to_owned()),
                 pid: None,
             };
-            // Call transcription matches a browser's call by the page it shows.
+            // A browser call is offered only with its page, which the site filters judge.
             browser_query_allowed(*target, filter)
                 && (capture.sources.contains(&CaptureSource::Browser)
                     || capture.sources.contains(&CaptureSource::Transcript)
