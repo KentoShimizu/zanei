@@ -207,7 +207,8 @@ impl Worker {
         {
             self.call_signals = None;
         }
-        if !self.gate.allows(&raw) {
+        // A stop that closes a stored start is kept whatever the sources are now.
+        if !self.gate.allows(&raw) && !self.paired.closes(&raw.data, &raw.app) {
             return Ok(());
         }
         match self.normalizer.push(raw) {

@@ -302,3 +302,30 @@ fn prepare_rereads_the_status_the_helper_leaves() {
         harness.at(0, []);
     }
 }
+
+#[test]
+fn a_prepare_still_running_is_killed_when_the_recorder_exits() {
+    let mut harness = Harness::new(Some(super::NO_MICROPHONE));
+    harness.write("on_prepare", "exec sleep 60");
+    harness
+        .meeting
+        .handle(MeetingRequest::Prepare, harness.now(0));
+    harness.at(1, []);
+    let pid = harness
+        .meeting
+        .preparing
+        .as_ref()
+        .expect("prepare runs")
+        .id();
+
+    harness.meeting.shutdown();
+
+    assert!(harness.meeting.preparing.is_none());
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status();
+    assert!(
+        !alive.expect("kill -0").success(),
+        "prepare (pid {pid}) is left running"
+    );
+}

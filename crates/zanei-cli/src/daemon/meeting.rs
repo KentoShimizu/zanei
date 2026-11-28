@@ -12,6 +12,7 @@ use std::{
     collections::BTreeMap,
     io,
     path::PathBuf,
+    process::Child,
     sync::mpsc::{Receiver, SyncSender},
     time::{Duration, Instant},
 };
@@ -27,8 +28,7 @@ use zanei_core::{
     },
     normalize::{format_timestamp, normalize},
     privacy::{PrivacyFilter, UseKey, host_in_domains, website_host},
-    schema::{CallId, EventData, TranscriptStopReason},
-    store::StoreReader,
+    schema::{App, CallId, EventData, TranscriptStopReason},
 };
 
 use super::{
@@ -116,7 +116,8 @@ pub(crate) struct Meeting {
     host: Option<HostOutput>,
     helper: Option<PathBuf>,
     status: Option<HelperStatus>,
-    preparing: Option<Receiver<Result<HelperStatus, HelperError>>>,
+    /// A running `zanei-meeting prepare`.
+    preparing: Option<Child>,
     /// `audio_input.*` and `app.terminate` events as collectors produced them, before any gate.
     signals: Receiver<RawEvent>,
     /// The pipeline, which judges `transcript.*` events as it judges any other.
@@ -131,16 +132,16 @@ pub(crate) struct Meeting {
 impl Meeting {
     /// With `host_events`, offers go to stdout. The requests queued for an earlier recorder are
     /// dropped: they name its calls, and the CLI queues nothing without a running recorder. The
-    /// calls it left open are closed as interrupted.
+    /// calls the store records as open (`recorded_open_starts`) are closed as interrupted.
     pub(crate) fn start(
         config: &Config,
         host_events: bool,
         pipeline: &mut Pipeline,
-        store: (&SharedStoreWriter, &StoreReader),
+        store: (&SharedStoreWriter, &BTreeMap<CallId, App>),
     ) -> Result<Self, DaemonError> {
         take_requests(store.0)?;
         let events = pipeline.sender().clone();
-        transcribe::close_interrupted(store.1, config.output.retention_hours, &events)?;
+        transcribe::close_interrupted(store.1, &events)?;
         let signals = pipeline.take_call_signals();
         let signals = signals.unwrap_or_else(|| std::sync::mpsc::channel().1);
         let host = host_events.then(|| Box::new(io::stdout()) as HostOutput);
@@ -226,13 +227,20 @@ impl Meeting {
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
-        if let Some(result) = self
-            .preparing
-            .as_ref()
-            .and_then(|done| done.try_recv().ok())
-        {
-            self.preparing = None;
-            self.apply_status(result);
+        match (self.preparing.as_mut().map(Child::try_wait)).and_then(Result::transpose) {
+            None => {}
+            Some(Ok(exit)) => {
+                self.preparing = None;
+                if exit.success() {
+                    self.refresh_status();
+                } else {
+                    self.problem = Some(HelperError::Failed(exit).to_string());
+                }
+            }
+            Some(Err(error)) => {
+                self.problem = Some(HelperError::from(error).to_string());
+                self.stop_preparing();
+            }
         }
         while let Ok(raw) = self.signals.try_recv() {
             self.signal(raw, now);
@@ -318,15 +326,10 @@ impl Meeting {
 
     fn refresh_status(&mut self) {
         if let (true, Some(helper)) = (self.enabled, &self.helper) {
-            let result = helper::status(helper, self.config.locale.as_deref());
-            self.apply_status(result);
-        }
-    }
-
-    fn apply_status(&mut self, result: Result<HelperStatus, HelperError>) {
-        match result {
-            Ok(status) => (self.status, self.problem) = (Some(status), None),
-            Err(error) => (self.status, self.problem) = (None, Some(error.to_string())),
+            match helper::status(helper, self.config.locale.as_deref()) {
+                Ok(status) => (self.status, self.problem) = (Some(status), None),
+                Err(error) => (self.status, self.problem) = (None, Some(error.to_string())),
+            }
         }
     }
 

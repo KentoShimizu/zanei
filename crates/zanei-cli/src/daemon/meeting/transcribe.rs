@@ -16,10 +16,9 @@ use zanei_core::{
     normalize::format_timestamp,
     privacy::UseKey,
     schema::{
-        App, EventData, TranscriptSegmentData, TranscriptStartData, TranscriptStopData,
+        App, CallId, EventData, TranscriptSegmentData, TranscriptStartData, TranscriptStopData,
         TranscriptStopReason, Window,
     },
-    store::{QueryFilter, StoreReader},
 };
 
 use super::{
@@ -34,28 +33,17 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const SOURCE: &str = "macos.speech";
 
-/// Closes the calls an earlier recorder left open (a start without a stop) as interrupted.
+/// Closes the calls an earlier recorder left open (a start without a stop) as interrupted. The
+/// pipeline keeps these stops whatever the capture settings are now (see `PairedUses`).
 pub(super) fn close_interrupted(
-    reader: &StoreReader,
-    retention_hours: u64,
+    open: &BTreeMap<CallId, App>,
     events: &SyncSender<RawEvent>,
 ) -> Result<(), DaemonError> {
-    let filter = QueryFilter {
-        types: vec!["transcript.start".to_owned(), "transcript.stop".to_owned()],
-        ..QueryFilter::default()
-    };
-    let mut open = BTreeMap::new();
-    for event in reader.query(&filter, retention_hours)?.events {
-        match event.data {
-            EventData::TranscriptStart(data) => drop(open.insert(data.call_id, event.app)),
-            EventData::TranscriptStop(data) => drop(open.remove(&data.call_id)),
-            _ => {}
-        }
-    }
     for (call_id, app) in open {
         let reason = TranscriptStopReason::Interrupted;
+        let call_id = call_id.clone();
         let data = EventData::TranscriptStop(TranscriptStopData { call_id, reason });
-        let stop = raw_event(app, data, None, None, CaptureContext::default());
+        let stop = raw_event(app.clone(), data, None, None, CaptureContext::default());
         events
             .send(stop)
             .map_err(|_| DaemonError::PipelineControl {
@@ -273,7 +261,8 @@ impl Meeting {
 
     /// Stops transcription on the recorder's exit (a signal or the parent's stdin closing). It
     /// runs before the pipeline shuts down, which the stop and the last segments go through, and
-    /// gives the helper the stop timeout. Offers simply end with the recorder.
+    /// gives the helper the stop timeout. Offers simply end with the recorder, and so does a
+    /// running `prepare`.
     pub(crate) fn shutdown(&mut self) {
         self.calls.retain(|_, call| {
             call.gone = true;
@@ -299,17 +288,30 @@ impl Meeting {
             }
         }
         self.session = None;
+        self.stop_preparing();
     }
 
     pub(super) fn prepare(&mut self) {
-        let Some(helper) = self.helper.clone().filter(|_| self.enabled) else {
+        let Some(helper) = self.helper.as_deref().filter(|_| self.enabled) else {
             return;
         };
         if self.preparing.is_none() {
-            match helper::prepare(helper, self.config.locale.clone()) {
-                Ok(done) => self.preparing = Some(done),
+            match helper::prepare(helper, self.config.locale.as_deref()) {
+                Ok(child) => self.preparing = Some(child),
                 Err(error) => self.problem = Some(error.to_string()),
             }
+        }
+    }
+
+    /// Kills a running `prepare`, whose dialogs then close.
+    pub(super) fn stop_preparing(&mut self) {
+        if let Some(mut child) = self.preparing.take()
+            && let Err(error) = child.kill().and_then(|()| child.wait())
+        {
+            eprintln!(
+                "zanei: could not stop {HELPER_NAME} prepare (pid {}): {error}",
+                child.id()
+            );
         }
     }
 
