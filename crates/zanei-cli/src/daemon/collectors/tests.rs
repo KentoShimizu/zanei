@@ -416,7 +416,7 @@ fn text_content_chrome_automation_permission_matrix() {
 }
 
 #[test]
-fn transcription_alone_runs_the_browser_page_source_it_matches_call_sites_with() {
+fn transcription_alone_runs_the_browser_page_source_a_browser_call_needs() {
     let mut config = zanei_core::config::Config::default();
     config.capture.sources = vec![CaptureSource::Transcript];
     let collectors = CollectorSet::new(&config);

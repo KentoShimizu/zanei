@@ -40,6 +40,7 @@ const SERVICE_RESTARTED: u32 = u32::from_be_bytes(*b"srst");
 const NO_ERROR: OsStatus = 0;
 const PATH_BUFFER_BYTES: usize = 4 * 1024;
 const RTLD_DEFAULT: *mut c_void = -2_isize as *mut c_void;
+const PROC_PIDT_SHORTBSDINFO: i32 = 13;
 
 #[repr(C)]
 struct PropertyAddress {
@@ -148,6 +149,28 @@ pub(crate) fn executable_path(pid: i32) -> Option<PathBuf> {
     let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
     buffer.truncate(length);
     String::from_utf8(buffer).ok().map(PathBuf::from)
+}
+
+/// `struct proc_bsdshortinfo` from `<sys/proc_info.h>`, 64 bytes; only the parent is read.
+#[repr(C)]
+#[derive(Default)]
+struct ShortBsdInfo {
+    pid: u32,
+    parent_pid: u32,
+    rest: [u32; 14],
+}
+
+/// The parent of `pid`, such as the recorder for the transcription helper it started.
+pub(crate) fn parent_pid(pid: i32) -> Option<i32> {
+    let mut info = ShortBsdInfo::default();
+    let size = size_of::<ShortBsdInfo>() as i32;
+    // SAFETY: `info` is writable for `size` bytes, the shape this flavor writes.
+    let written =
+        unsafe { proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, (&raw mut info).cast(), size) };
+    if written != size {
+        return None;
+    }
+    i32::try_from(info.parent_pid).ok()
 }
 
 /// The process macOS holds responsible for `pid`, such as a browser for its audio helper.
@@ -320,5 +343,16 @@ unsafe extern "C" {
 
 unsafe extern "C" {
     fn proc_pidpath(pid: i32, buffer: *mut c_char, size: u32) -> i32;
+    fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut c_void, size: i32) -> i32;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn reads_the_parent_of_a_process() {
+        let pid = i32::try_from(std::process::id()).expect("pid");
+        let parent = i32::try_from(std::os::unix::process::parent_id()).expect("parent");
+        assert_eq!(super::parent_pid(pid), Some(parent));
+    }
 }

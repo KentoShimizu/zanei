@@ -35,6 +35,8 @@ const READY: &str = r#"{"locale":"ja-JP","os_supported":true,"transcriber_availa
 const NO_MICROPHONE: &str = r#"{"locale":"ja-JP","os_supported":true,"transcriber_available":true,"locale_status":"installed","microphone":"not_determined","audio_capture":"granted"}"#;
 const ZOOM: &str = "us.zoom.xos";
 const CHROME: &str = "com.google.Chrome";
+const SAFARI: &str = "com.apple.Safari";
+const VOICE_MEMOS: &str = "com.apple.VoiceMemos";
 const MEET: &str = "https://meet.google.com/abc";
 const RECORDING: &str = r#"{"type":"recording"}"#;
 const SEGMENT: &str =
@@ -227,15 +229,13 @@ fn stop(bundle_id: &str) -> RawEvent {
 }
 
 #[test]
-fn offers_only_listed_apps_and_sites_after_five_seconds_of_input() {
-    let mut harness = Harness::new(Some(READY));
-    let unlisted = [
-        start(CHROME, Some("https://video.example.com/room")),
-        start("com.apple.Safari", None),
-        start("com.apple.VoiceMemos", None),
-    ];
-    harness.at(0, unlisted);
-    harness.at(1, [start(CHROME, Some("https://us02web.zoom.us/wc/1"))]);
+fn offers_any_app_after_five_seconds_of_input_unless_a_filter_excludes_it() {
+    let config =
+        "[capture]\nsources = [\"transcript\"]\n[filter]\nexclude_apps = [\"us.zoom.xos\"]";
+    let config = Config::from_toml(config).expect("config");
+    let mut harness = Harness::with(&config, Some(READY), true);
+    harness.at(0, [start(ZOOM, None)]);
+    harness.at(1, [start(VOICE_MEMOS, None)]);
     harness.at(5, []);
     assert!(harness.lines().is_empty());
 
@@ -245,22 +245,36 @@ fn offers_only_listed_apps_and_sites_after_five_seconds_of_input() {
     let expected = json!({
         "type": "call_detected",
         "call_id": call_id,
-        "app": { "name": CHROME, "bundle_id": CHROME },
-        "site": "us02web.zoom.us",
+        "app": { "name": VOICE_MEMOS, "bundle_id": VOICE_MEMOS },
+        "site": null,
         "expires_at": expires_at,
     });
     assert_eq!(lines, [expected]);
     let awaiting = harness.meeting.report().state;
     assert!(matches!(awaiting, MeetingState::AwaitingConsent { .. }));
+    assert_eq!(
+        harness.meeting.calls.len(),
+        1,
+        "the excluded app made no call"
+    );
+}
 
-    // An empty site list leaves no site to call from; the open call ends with it.
-    let call_id = serde_json::from_value(call_id.clone()).expect("call id");
-    let no_sites = "[capture]\nsources = [\"transcript\"]\n[meeting]\ncall_sites = []";
-    let no_sites = Config::from_toml(no_sites).expect("config");
-    harness.meeting.reconfigure(&no_sites, harness.now(10));
-    harness.at(10, [start(CHROME, Some(MEET))]);
-    harness.at(20, []);
-    assert_eq!(harness.lines(), [closed(&call_id, "excluded")]);
+#[test]
+fn a_browser_call_is_offered_for_any_page_and_never_without_its_page() {
+    let mut harness = Harness::new(Some(READY));
+    // Without the page, its site exclusions and private windows cannot be checked.
+    harness.at(0, [start(CHROME, None), start(SAFARI, None)]);
+    harness.at(10, []);
+    assert!(harness.lines().is_empty());
+    assert!(harness.meeting.calls.is_empty(), "nothing to record later");
+
+    harness.at(10, [start(CHROME, Some("https://video.example.com/room"))]);
+    harness.at(15, []);
+    let lines = harness.lines();
+    assert_eq!(
+        (&lines[0]["type"], &lines[0]["site"]),
+        (&json!("call_detected"), &json!("video.example.com"))
+    );
 }
 
 #[test]
@@ -314,7 +328,7 @@ fn a_second_call_is_not_offered_while_one_is() {
 }
 
 #[test]
-fn a_pause_and_an_exclusion_close_the_offer_and_exclusions_win_over_the_lists() {
+fn a_pause_and_an_exclusion_close_the_offer() {
     let mut harness = Harness::new(Some(READY));
     let paused = harness.offered(ZOOM, None, 0);
     harness.meeting.set_paused(true, harness.now(0));

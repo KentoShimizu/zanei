@@ -20,14 +20,14 @@ use std::{
 use time::OffsetDateTime;
 use zanei_core::{
     RawEvent,
-    config::{CaptureSource, Config, MeetingConfig},
+    config::{CaptureSource, Config, MeetingConfig, is_web_browser},
     meeting::{
         CallApp, MeetingAction, MeetingAvailability, MeetingReport, MeetingRequest, MeetingState,
         MeetingUnavailable,
         helper::{HelperCommand, HelperStatus},
     },
     normalize::{format_timestamp, normalize},
-    privacy::{PrivacyFilter, UseKey, host_in_domains, website_host},
+    privacy::{PrivacyFilter, UseKey, website_host},
     schema::{App, CallId, EventData, TranscriptStopReason},
 };
 
@@ -52,7 +52,7 @@ struct Call {
     app: CallApp,
     site: Option<String>,
     /// The `audio_input.start` that made the call, with its window and page. It stays in memory
-    /// only, to judge the call again when the filters or the call lists change.
+    /// only, to judge the call again when the filters change.
     start: RawEvent,
     phase: Phase,
     input_stopped: Option<Instant>,
@@ -375,20 +375,15 @@ impl Meeting {
         }
     }
 
-    /// The call a start makes, if any. A start that shows a page is a browser's, matched by the
-    /// page's host against `call_sites`; any other by bundle id against `call_apps`. Either way
-    /// the filters must admit the start, so exclusions win.
+    /// The call a start makes, if any: any app's or any page's, once the filters admit the start.
+    /// A browser start without its page is none, since its site exclusions and private windows
+    /// cannot be checked.
     fn eligible(&self, start: &RawEvent) -> Option<(CallApp, Option<String>)> {
         let bundle_id = start.app.bundle_id.clone()?;
         let site = match start.capture_context.url.as_deref() {
-            Some(url) => Some(
-                website_host(url).filter(|host| host_in_domains(host, &self.config.call_sites))?,
-            ),
-            None => {
-                let mut apps = self.config.call_apps.iter();
-                apps.any(|app| app.eq_ignore_ascii_case(&bundle_id))
-                    .then_some(None)?
-            }
+            Some(url) => website_host(url),
+            None if is_web_browser(&bundle_id) => return None,
+            None => None,
         };
         let normalized = normalize(start.clone(), OffsetDateTime::now_utc(), 0).ok()?;
         self.filter.process(normalized)?;

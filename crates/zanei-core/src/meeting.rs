@@ -17,7 +17,7 @@ pub enum MeetingRequest {
     Prepare,
 }
 
-/// The app a call runs in: the call app, or the browser showing a meeting site.
+/// The app a call runs in: the call app, or the browser showing the call's page.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CallApp {

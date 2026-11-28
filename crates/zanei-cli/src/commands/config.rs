@@ -37,7 +37,7 @@ const CONTENT_SNAPSHOT_ACTIONS: &str = concat!(
     "Enable content snapshots with this scope? [y/N]\n"
 );
 
-const CONFIG_OPTION_COMMENTS: [ConfigOptionComment; 20] = [
+const CONFIG_OPTION_COMMENTS: [ConfigOptionComment; 18] = [
     ConfigOptionComment {
         section: "capture",
         key: "sources",
@@ -127,16 +127,6 @@ const CONFIG_OPTION_COMMENTS: [ConfigOptionComment; 20] = [
         section: "output",
         key: "retention_hours",
         description: "Delete events older than this many hours; must be greater than zero.",
-    },
-    ConfigOptionComment {
-        section: "meeting",
-        key: "call_apps",
-        description: "Call apps, by bundle identifier, whose calls may be offered for transcription.",
-    },
-    ConfigOptionComment {
-        section: "meeting",
-        key: "call_sites",
-        description: "Meeting site hosts in Chrome and Safari whose calls may be offered for transcription.",
     },
 ];
 
