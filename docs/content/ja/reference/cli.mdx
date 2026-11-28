@@ -712,7 +712,7 @@ Current scope (change it first if this is not what you want):
 Enable content snapshots with this scope? [y/N]
 ```
 
-`N`、Enter、EOF では、ファイルを変えません。`--quiet` を付けると、確認を出さずに保存します。stdin か stderr がターミナルでないときは、`--quiet` がないと保存できません。その場合は範囲を stderr に表示し、保存せずに終了コード 2 で終わります。`false` にするときは確認しません。
+`N`、Enter、EOF では、ファイルを変えません。`--quiet` は記録する範囲の表示と確認を省いて保存します。先に `zanei filter content-snapshot` で範囲を決め、何が記録されるかを確かめてから使ってください。stdin か stderr がターミナルでないときは、`--quiet` がないと保存できません。その場合は範囲を stderr に表示し、保存せずに終了コード 2 で終わります。`false` にするときは確認しません。
 
 CLI は画面収録を求めず、システム設定も開きません。求めるのは、次に起動したときのレコーダーです（[権限ガイド](/ja/guides/permissions#画面収録)）。
 

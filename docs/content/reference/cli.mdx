@@ -722,7 +722,7 @@ Current scope (change it first if this is not what you want):
 Enable content snapshots with this scope? [y/N]
 ```
 
-`N`, Enter, or EOF leaves the file unchanged. `--quiet` saves without asking. When stdin or stderr is not a terminal, `--quiet` is required to write; without it Zanei prints the scope summary to stderr, exits with code 2, and does not save. Setting the value to `false` does not ask for confirmation.
+`N`, Enter, or EOF leaves the file unchanged. `--quiet` skips the scope summary and the question and saves. Set the scope with `zanei filter content-snapshot` and check what will be recorded before you use it. When stdin or stderr is not a terminal, `--quiet` is required to write; without it Zanei prints the scope summary to stderr, exits with code 2, and does not save. Setting the value to `false` does not ask for confirmation.
 
 The CLI itself does not request Screen Recording or open System Settings. The recorder requests it at its next start, as described in the [permissions guide](/guides/permissions#screen-recording).
 
