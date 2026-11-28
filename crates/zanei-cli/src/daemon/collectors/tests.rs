@@ -416,6 +416,19 @@ fn text_content_chrome_automation_permission_matrix() {
 }
 
 #[test]
+fn transcription_alone_runs_the_browser_page_source_it_matches_call_sites_with() {
+    let mut config = zanei_core::config::Config::default();
+    config.capture.sources = vec![CaptureSource::Transcript];
+    let collectors = CollectorSet::new(&config);
+
+    assert!(collectors.chrome.is_some() && collectors.ax.is_some());
+    assert_eq!(
+        collectors.browser_targets,
+        BTreeSet::from([BrowserTarget::Chrome, BrowserTarget::Safari])
+    );
+}
+
+#[test]
 fn content_snapshot_permission_matrix_honors_global_and_scoped_app_rules() {
     let accessibility = Capability::ReadAccessibilityTree;
     let automation = Capability::AutomateBrowser;

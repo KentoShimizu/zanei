@@ -276,6 +276,28 @@ fn nothing_is_offered_while_transcription_is_off_unavailable_or_unpermitted() {
 }
 
 #[test]
+fn granting_or_revoking_a_permission_after_start_changes_whether_a_call_is_offered() {
+    let mut harness = Harness::new(Some(NO_MICROPHONE));
+    let status = harness.directory.path().join("status");
+    fs::write(&status, READY).expect("granted");
+    harness.offered(ZOOM, None, 0);
+    assert_eq!(
+        harness.meeting.report().availability,
+        MeetingAvailability::Available
+    );
+
+    harness.meeting.set_paused(true);
+    harness.meeting.set_paused(false);
+    harness.lines();
+    fs::write(&status, NO_MICROPHONE).expect("revoked");
+    harness.at(10, [start(ZOOM, None)]);
+    harness.at(15, []);
+    assert!(harness.lines().is_empty());
+    let revoked = harness.meeting.report().availability;
+    assert!(matches!(revoked, MeetingAvailability::ActionRequired(_)));
+}
+
+#[test]
 fn requests_queued_for_an_earlier_recorder_are_dropped_at_start() {
     let directory = TempDir::new().expect("store directory");
     let writer = StoreWriter::open(directory.path().join("store.sqlite")).expect("store");

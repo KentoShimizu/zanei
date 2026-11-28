@@ -282,10 +282,13 @@ impl Meeting {
     /// Offers the call unless it cannot be transcribed now; then it waits, unoffered, for a
     /// `record` that can. Without a host there is no one to offer it to yet.
     fn detect(&mut self, key: &UseKey, now: Instant) {
-        let offer = self.host.is_some()
-            && !self.paused
-            && !self.busy(key)
-            && self.availability() == MeetingAvailability::Available;
+        let mut offer = self.host.is_some() && !self.paused && !self.busy(key);
+        if offer {
+            // Permissions change while the recorder runs. The read is bounded at five seconds and
+            // happens once per call; the report shows its result too.
+            self.refresh_status();
+            offer = self.availability() == MeetingAvailability::Available;
+        }
         let Some(call) = self.calls.get_mut(key) else {
             return;
         };

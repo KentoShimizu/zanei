@@ -11,12 +11,16 @@ pub(super) fn required_capabilities(config: &Config) -> BTreeSet<Capability> {
     let capture_ui = sources.contains(&CaptureSource::Ui);
     let capture_input = sources.contains(&CaptureSource::Input);
     let capture_browser = sources.contains(&CaptureSource::Browser);
+    let browser_targets = required_browser_targets(&config.capture, &config.filter);
     let mut capabilities = BTreeSet::new();
+    // Querying a browser needs the focused window from the accessibility tree, as the
+    // recorder's collector set has it.
     if sources.contains(&CaptureSource::Window)
         || capture_ui
         || capture_input
         || capture_browser
         || config.capture.content_snapshot
+        || !browser_targets.is_empty()
     {
         capabilities.insert(Capability::ReadAccessibilityTree);
     }
@@ -24,7 +28,7 @@ pub(super) fn required_capabilities(config: &Config) -> BTreeSet<Capability> {
         capabilities.insert(Capability::ObserveInput);
     }
     capabilities.extend(
-        required_browser_targets(&config.capture, &config.filter)
+        browser_targets
             .into_iter()
             .map(|target| target.capability()),
     );
@@ -83,6 +87,7 @@ pub(super) fn assert_estimate_matches_collector_matrix() {
         CaptureSource::Ui,
         CaptureSource::Input,
         CaptureSource::Browser,
+        CaptureSource::Transcript,
     ];
     for source_mask in 0..(1 << sources.len()) {
         for text_content in [false, true] {
