@@ -91,7 +91,7 @@ ChatGPT では使えません。ChatGPT のコネクタはインターネット�
 
 `limit` を超えたときは `truncated: true` です。`skipped_unknown_types` は、このバージョンが知らない型のために飛ばしたストアの行の数です。ストアには、記録するときにプライバシーの処理（パスワード欄などの除外と置き換え）を済ませた内容が入っています。MCP サーバが、除外した情報を戻すことはありません。
 
-content snapshot は 1 件でテキストが最大 32 KiB あり、文字認識で読んだ snapshot には `data.lines` の配置がさらに最大 64 KiB 付きます（[イベントリファレンス](/ja/reference/events#フィールドの大きさの上限)）。ほかの人が書いたメッセージや文書も入ることがあります。型を指定し、`since` / `until` を狭くし、`limit` を小さくして取ってください。
+content snapshot は 1 件でテキストが最大 32 KiB あり、文字認識で読んだ snapshot には `data.lines` の配置がさらに最大 64 KiB 付きます（[イベントリファレンス](/ja/reference/events#フィールドの大きさの上限)）。ほかの人が書いたメッセージや文書も入ることがあります。型を指定し、`since` / `until` を狭くし、`limit` を小さくして取ってください。snapshot の本文を、いまの作業の外（PR、Issue、ほかのサービスなど）に書き写すのは、利用者が頼んだときだけにしてください。
 
 ### `get_status`
 

@@ -91,7 +91,7 @@ Returns raw events matching the given conditions. Equivalent to `zanei query`. F
 
 `truncated: true` when `limit` was exceeded. `skipped_unknown_types` counts stored rows skipped because this binary does not recognize their type. Event contents are privacy-processed at capture time (secure-field exclusion, redaction); the MCP layer does not add back anything that was excluded.
 
-Content snapshots can be as large as 32 KiB of text, plus up to 64 KiB of line layout in `data.lines` for OCR snapshots (see the [event reference](/reference/events#field-size-limits)), and may contain messages or documents written by other people. Request them only with an explicit type, a narrow `since`/`until` range, and a small `limit`.
+Content snapshots can be as large as 32 KiB of text, plus up to 64 KiB of line layout in `data.lines` for OCR snapshots (see the [event reference](/reference/events#field-size-limits)), and may contain messages or documents written by other people. Request them only with an explicit type, a narrow `since`/`until` range, and a small `limit`. Copy snapshot bodies outside the current task (into a PR, an issue, or another service) only when the user asks.
 
 ### `get_status`
 
