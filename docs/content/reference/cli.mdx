@@ -470,6 +470,8 @@ zanei meeting prepare            # ask for the microphone and system audio permi
 
 `CALL_ID` is the `call_id` the recorder reports in [`status --json`](#status) (`meeting.state`) and in `transcript.*` events: `call_` followed by a ULID. Anything else is a usage error (code 2). The command only queues the request for the recorder, which reads it within about a second; it exits with code 0 once queued and does not wait for the outcome, which appears in `status`. `record` is honored only while the call is in progress and not being transcribed. Like `pause`, `meeting` needs a running recorder and exits with **code 4** when there is none, queuing nothing.
 
+Without [`--host-events`](#host-events), the `zanei-meeting` helper asks in its own window. `prepare` asks once for the permissions and fetches the speech model, then `status` shows the new availability. When the recorder exits (a signal, `zanei stop`, or its parent closing stdin), a transcription ends with `transcript.stop` reason `shutdown` after the helper's last segments; one the recorder could not close is closed with reason `interrupted` on its next start.
+
 ## `record`
 
 Foreground capture: streams raw events as NDJSON to stdout (or a file) without daemonizing. Intended for piping and experiments; use [`start`](#start) for everyday recording.

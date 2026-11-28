@@ -140,7 +140,7 @@ pub fn run_daemon(
     let writer = Arc::new(Mutex::new(writer));
     let paired = PairedUses::new(&open_uses);
     let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired)?;
-    let mut meeting = Meeting::start(&config, host_events, &mut pipeline, &writer)?;
+    let mut meeting = Meeting::start(&config, host_events, &mut pipeline, (&writer, &reader))?;
     let mut paused = false;
     let _main_thread_observers = main_thread_observers;
     main_thread::run(main_run_loop, "daemon-runtime", move || {
@@ -169,7 +169,7 @@ pub fn run_daemon(
             meeting: &mut meeting,
         }
         .run(signals.stop_flag(), parent_stdin.as_ref());
-
+        meeting.shutdown();
         shutdown_daemon(
             loop_result,
             &writer,

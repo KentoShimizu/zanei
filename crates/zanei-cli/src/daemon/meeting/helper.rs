@@ -1,9 +1,11 @@
-//! The `zanei-meeting` helper next to the recorder's executable, and its one-line `status`.
+//! The `zanei-meeting` helper next to the recorder's executable: its one-line `status`, and
+//! `prepare`, which asks for the permissions and fetches the speech model.
 
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
+    sync::mpsc::{self, Receiver},
     thread,
     time::{Duration, Instant},
 };
@@ -29,6 +31,31 @@ pub(super) enum HelperError {
     Failed(ExitStatus),
     #[error("{HELPER_NAME} status printed an invalid line: {0}")]
     InvalidStatus(#[from] serde_json::Error),
+}
+
+/// Runs `zanei-meeting prepare [--locale <LOCALE>]` on its own thread, which waits as long as
+/// the user takes to answer the permission dialogs, then reads the status it leaves.
+pub(super) fn prepare(
+    helper: PathBuf,
+    locale: Option<String>,
+) -> Result<Receiver<Result<HelperStatus, HelperError>>, HelperError> {
+    let (sender, done) = mpsc::channel();
+    thread::Builder::new()
+        .name("zanei-meeting-prepare".to_owned())
+        .spawn(move || {
+            let mut command = Command::new(&helper);
+            command
+                .arg("prepare")
+                .args(locale.iter().flat_map(|l| ["--locale", l]));
+            let result = match command.stdin(Stdio::null()).status() {
+                Ok(exit) if exit.success() => status(&helper, locale.as_deref()),
+                Ok(exit) => Err(HelperError::Failed(exit)),
+                Err(error) => Err(error.into()),
+            };
+            // A recorder that stopped waiting for the result has no one to tell.
+            let _ = sender.send(result);
+        })?;
+    Ok(done)
 }
 
 /// Runs `zanei-meeting status [--locale <LOCALE>]`, killing it after five seconds.

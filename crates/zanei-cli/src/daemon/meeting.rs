@@ -1,6 +1,6 @@
-//! Call transcription in the recorder: calls detected from audio input are offered for consent
-//! to the host that started the recorder with `--host-events`, and a call the user accepts is
-//! transcribed by the `zanei-meeting` helper (see `transcribe`).
+//! Call transcription in the recorder: calls detected from audio input are offered for consent,
+//! to the host that started the recorder with `--host-events` or through the helper's window,
+//! and a call the user accepts is transcribed by the `zanei-meeting` helper (see `transcribe`).
 //! The heartbeat reports the offer, the transcription, and the helper's availability.
 
 mod helper;
@@ -22,17 +22,20 @@ use zanei_core::{
     config::{CaptureSource, Config, MeetingConfig},
     meeting::{
         CallApp, MeetingAction, MeetingAvailability, MeetingReport, MeetingRequest, MeetingState,
-        MeetingUnavailable, helper::HelperStatus,
+        MeetingUnavailable,
+        helper::{HelperCommand, HelperStatus},
     },
     normalize::{format_timestamp, normalize},
     privacy::{PrivacyFilter, UseKey, host_in_domains, website_host},
     schema::{CallId, EventData, TranscriptStopReason},
+    store::StoreReader,
 };
 
 use super::{
     DaemonError,
     pipeline::{Pipeline, SharedStoreWriter},
 };
+use helper::HelperError;
 use host::{CloseReason, HostEvent, HostOutput, RefuseReason};
 use session::Session;
 
@@ -113,6 +116,7 @@ pub(crate) struct Meeting {
     host: Option<HostOutput>,
     helper: Option<PathBuf>,
     status: Option<HelperStatus>,
+    preparing: Option<Receiver<Result<HelperStatus, HelperError>>>,
     /// `audio_input.*` and `app.terminate` events as collectors produced them, before any gate.
     signals: Receiver<RawEvent>,
     /// The pipeline, which judges `transcript.*` events as it judges any other.
@@ -126,15 +130,17 @@ pub(crate) struct Meeting {
 
 impl Meeting {
     /// With `host_events`, offers go to stdout. The requests queued for an earlier recorder are
-    /// dropped: they name its calls, and the CLI queues nothing without a running recorder.
+    /// dropped: they name its calls, and the CLI queues nothing without a running recorder. The
+    /// calls it left open are closed as interrupted.
     pub(crate) fn start(
         config: &Config,
         host_events: bool,
         pipeline: &mut Pipeline,
-        writer: &SharedStoreWriter,
+        store: (&SharedStoreWriter, &StoreReader),
     ) -> Result<Self, DaemonError> {
-        take_requests(writer)?;
+        take_requests(store.0)?;
         let events = pipeline.sender().clone();
+        transcribe::close_interrupted(store.1, config.output.retention_hours, &events)?;
         let signals = pipeline.take_call_signals();
         let signals = signals.unwrap_or_else(|| std::sync::mpsc::channel().1);
         let host = host_events.then(|| Box::new(io::stdout()) as HostOutput);
@@ -170,6 +176,7 @@ impl Meeting {
             host,
             helper,
             status: None,
+            preparing: None,
             signals,
             events,
             calls: BTreeMap::new(),
@@ -219,6 +226,14 @@ impl Meeting {
     }
 
     pub(crate) fn tick(&mut self, now: Instant) {
+        if let Some(result) = self
+            .preparing
+            .as_ref()
+            .and_then(|done| done.try_recv().ok())
+        {
+            self.preparing = None;
+            self.apply_status(result);
+        }
         while let Ok(raw) = self.signals.try_recv() {
             self.signal(raw, now);
         }
@@ -261,8 +276,7 @@ impl Meeting {
                     self.begin_stop(&key, TranscriptStopReason::UserStopped, now);
                 }
             }
-            // Asking for permissions and the speech model is the next change.
-            MeetingRequest::Prepare => {}
+            MeetingRequest::Prepare => self.prepare(),
         }
     }
 
@@ -304,10 +318,15 @@ impl Meeting {
 
     fn refresh_status(&mut self) {
         if let (true, Some(helper)) = (self.enabled, &self.helper) {
-            match helper::status(helper, self.config.locale.as_deref()) {
-                Ok(status) => (self.status, self.problem) = (Some(status), None),
-                Err(error) => (self.status, self.problem) = (None, Some(error.to_string())),
-            }
+            let result = helper::status(helper, self.config.locale.as_deref());
+            self.apply_status(result);
+        }
+    }
+
+    fn apply_status(&mut self, result: Result<HelperStatus, HelperError>) {
+        match result {
+            Ok(status) => (self.status, self.problem) = (Some(status), None),
+            Err(error) => (self.status, self.problem) = (None, Some(error.to_string())),
         }
     }
 
@@ -381,6 +400,7 @@ impl Meeting {
             Phase::AwaitingConsent { until, .. } if now >= until => {
                 call.phase = Phase::NotRecording;
                 let call_id = call.id.clone();
+                self.drop_session(key);
                 self.emit(HostEvent::CallClosed {
                     call_id,
                     reason: CloseReason::Expired,
@@ -394,9 +414,9 @@ impl Meeting {
     }
 
     /// Offers the call unless it cannot be transcribed now; then it waits, unoffered, for a
-    /// `record` that can. Without a host there is no one to offer it to yet.
+    /// `record` that can. Without a host, the helper asks in its own window.
     fn detect(&mut self, key: &UseKey, now: Instant) {
-        let mut offer = self.host.is_some() && !self.paused && !self.busy(key);
+        let mut offer = !self.paused && !self.busy(key);
         if offer {
             // Permissions change while the recorder runs. The read is bounded at five seconds and
             // happens once per call; the report shows its result too.
@@ -416,12 +436,25 @@ impl Meeting {
             expires_at: expires_at.clone(),
         };
         let (call_id, app, site) = (call.id.clone(), call.app.clone(), call.site.clone());
-        self.emit(HostEvent::CallDetected {
-            call_id,
-            app,
-            site,
-            expires_at,
-        });
+        if self.host.is_some() {
+            return self.emit(HostEvent::CallDetected {
+                call_id,
+                app,
+                site,
+                expires_at,
+            });
+        }
+        // Offered means available, which a helper's status reported.
+        let ask = HelperCommand::Ask { app: app.name };
+        let asked = (self.helper.as_deref()).map(|helper| Session::spawn(helper)?.sent(&ask));
+        match asked {
+            Some(Ok(session)) => self.session = Some((key.clone(), session)),
+            Some(Err(error)) => {
+                self.problem = Some(error.to_string());
+                self.set_phase(key, Phase::NotRecording);
+            }
+            None => self.set_phase(key, Phase::NotRecording),
+        }
     }
 
     fn record(&mut self, call_id: &CallId) -> Result<(), RefuseReason> {
@@ -465,6 +498,7 @@ impl Meeting {
             Phase::AwaitingConsent { .. } | Phase::NotRecording => {
                 let call_id = call.id.clone();
                 self.calls.remove(key);
+                self.drop_session(key);
                 let reason = end.close_reason();
                 self.emit(HostEvent::CallClosed { call_id, reason });
             }
