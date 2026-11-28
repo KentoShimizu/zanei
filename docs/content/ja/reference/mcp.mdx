@@ -49,7 +49,7 @@ ChatGPT では使えません。ChatGPT のコネクタはインターネット�
 }
 ```
 
-`format: "structured"` の結果は、[CLI リファレンス](/ja/reference/cli#timeline)の `timeline --format json` と同じ `sessions[]` の形です。結果には `skipped_unknown_types` が入ります。各セッションには、0 でも `content_snapshots` が入ります。`event_ids` は最大 100 件で、`event_ids_truncated` はいつも入ります。トークン数の上限に収まらないときは、セッションを削る前に ID をすべて省きます。Markdown では、snapshot が 1 件以上あるセッションだけ、行動の後に `Content snapshots: N` を出します。snapshot の本文はどちらにも入りません。
+`format: "structured"` の結果は、[CLI リファレンス](/ja/reference/cli#timeline)の `timeline --format json` と同じ `sessions[]` の形です。結果には `skipped_unknown_types` が入ります。各セッションには、0 でも `content_snapshots` が入ります。`event_ids` は最大 100 件で、`event_ids_truncated` はいつも入ります。トークン数の上限に収まらないときは、セッションを削る前に ID をすべて省きます。Markdown では、スナップショットが 1 件以上あるセッションだけ、行動の後に `Content snapshots: N` を出します。スナップショットの本文はどちらにも入りません。
 
 ### `query_events`
 
@@ -61,9 +61,9 @@ ChatGPT では使えません。ChatGPT のコネクタはインターネット�
 | --- | --- | --- | --- |
 | `since` | string | `"15m"` | 範囲の始まり |
 | `until` | string | `now` | 範囲の終わり |
-| `types` | string[] | `[]` | [イベント型](/ja/reference/events)。`browser.*` のようなワイルドカードも使える。空の配列ではふつうのイベントを返し、`content.*` は返さない。snapshot は `content.snapshot` か `content.*` を指定して取る |
+| `types` | string[] | `[]` | [イベント型](/ja/reference/events)。`browser.*` のようなワイルドカードも使える。空の配列ではふつうのイベントを返し、`content.*` は返さない。スナップショットは `content.snapshot` か `content.*` を指定して取る |
 | `app` | string | — | アプリ名で絞る |
-| `bundle_id` | string | — | bundle ID で絞る |
+| `bundle_id` | string | — | バンドル ID で絞る |
 | `limit` | integer | `200` | 最大の件数。1〜1000 |
 
 **出力**
@@ -91,7 +91,7 @@ ChatGPT では使えません。ChatGPT のコネクタはインターネット�
 
 `limit` を超えたときは `truncated: true` です。`skipped_unknown_types` は、このバージョンが知らない型のために飛ばしたストアの行の数です。ストアには、記録するときにプライバシーの処理（パスワード欄などの除外と置き換え）を済ませた内容が入っています。MCP サーバが、除外した情報を戻すことはありません。
 
-content snapshot は 1 件でテキストが最大 32 KiB あり、文字認識で読んだ snapshot には `data.lines` の配置がさらに最大 64 KiB 付きます（[イベントリファレンス](/ja/reference/events#フィールドの大きさの上限)）。ほかの人が書いたメッセージや文書も入ることがあります。型を指定し、`since` / `until` を狭くし、`limit` を小さくして取ってください。snapshot の本文を、いまの作業の外（PR、Issue、ほかのサービスなど）に書き写すのは、利用者が頼んだときだけにしてください。
+コンテンツスナップショットは 1 件でテキストが最大 32 KiB あり、文字認識で読んだスナップショットには `data.lines` の配置がさらに最大 64 KiB 付きます（[イベントリファレンス](/ja/reference/events#フィールドの大きさの上限)）。ほかの人が書いたメッセージや文書も入ることがあります。型を指定し、`since` / `until` を狭くし、`limit` を小さくして取ってください。スナップショットの本文を、いまの作業の外（PR、イシュー、ほかのサービスなど）に書き写すのは、利用者が頼んだときだけにしてください。
 
 ### `get_status`
 
@@ -119,9 +119,9 @@ content snapshot は 1 件でテキストが最大 32 KiB あり、文字認識�
 | フィールド | 意味 |
 | --- | --- |
 | `events_dropped` | 記録するはずだったのに、詰まり、キューのあふれ、接続の切断などで実際に失われたイベントの累計。アプリやウィンドウに結びつけられず記録の対象にならない入力と、クラッシュや `SIGKILL` で書き出せずに失われた分は含まない |
-| `degraded` | いまの collector や実行時の不調を、部品ごとに並べたもの。原因の箇所が回復すると消える。アクセシビリティの理由は、いまの失敗を決まった段階と種類で分け、分かれば macOS の操作名と数値のコードを入れ、解決していない PID と操作の箇所が 2 つ以上あればその数も入れる。成功したときに消すのは、対応する箇所だけ |
-| `collector_failures` | collector ごとの失敗回数の累計。0 でないだけでは、いま不調だとは限らない |
-| `capture.content_snapshot` | 前面のウィンドウの content snapshot が有効か。snapshot があるのは `true` のときだけ。範囲は CLI の `zanei filter show` で確かめる |
+| `degraded` | いまのコレクターや実行時の不調を、部品ごとに並べたもの。原因の箇所が回復すると消える。アクセシビリティの理由は、いまの失敗を決まった段階と種類で分け、分かれば macOS の操作名と数値のコードを入れ、解決していない PID と操作の箇所が 2 つ以上あればその数も入れる。成功したときに消すのは、対応する箇所だけ |
+| `collector_failures` | コレクターごとの失敗回数の累計。0 でないだけでは、いま不調だとは限らない |
+| `capture.content_snapshot` | 前面のウィンドウのコンテンツスナップショットが有効か。スナップショットがあるのは `true` のときだけ。範囲は CLI の `zanei filter show` で確かめる |
 | `capture.ocr` | 文字認識フォールバックの状態。値と null になる条件は [`zanei status --json`](/ja/reference/cli#status) の `capture.ocr` と同じで、`"on"`、`"off"`、`"unavailable"`、null のどれか |
 | `permissions_ok` | 生存報告が新しい間は、動いているレコーダー自身の権限の結果。レコーダーがいなければ、このプロセスで調べた結果 |
 
@@ -157,5 +157,5 @@ MCP サーバは記録を始めず、権限も付けません。CLI で `zanei s
 ## セキュリティ境界
 
 - サーバ自身は外にデータを送りません（stdio だけ）。
-- 受け取った結果を LLM の提供元に送るかは、**エージェントの側**が決めます。操作の履歴は機微な情報なので、同梱の skill のファイルは、送る前に範囲を絞るようエージェントに指示しています。
-- ストアの中身は、記録するときにプライバシーの処理を済ませています。入力内容と content snapshot は別々に有効にする設定で、どちらも既定ではオフです。
+- 受け取った結果を LLM の提供元に送るかは、**エージェントの側**が決めます。操作の履歴は機微な情報なので、同梱のスキルのファイルは、送る前に範囲を絞るようエージェントに指示しています。
+- ストアの中身は、記録するときにプライバシーの処理を済ませています。入力内容とコンテンツスナップショットは別々に有効にする設定で、どちらも既定ではオフです。

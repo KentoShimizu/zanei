@@ -1,9 +1,9 @@
 ---
 title: Zanei とは
-description: agent のための computer context layer。PC での操作の履歴を手元に記録し、LLM がそのまま読めるタイムラインにして渡すオープンソースのツールです。
+description: エージェントのためのコンピューターコンテキストレイヤー。PC での操作を手元に記録し、AI がそのまま読めるタイムラインにして渡します。
 ---
 
-**Zanei**（残映）は、あなたが PC で何をしていたかを OS のイベントから記録するツールです。記録は時刻順にまとめて取り出せて、AI の agent がそのまま読めます。
+**Zanei**（残映）は、あなたが PC で何をしていたかを OS のイベントから記録します。
 
 :::note[対応プラットフォーム]
 今のところ **macOS** だけに対応しています（Apple Silicon と Intel）。
@@ -13,22 +13,22 @@ description: agent のための computer context layer。PC での操作の履�
 zanei timeline --since 2h
 ```
 
-このコマンドで、直近 2 時間の作業が Markdown のタイムラインとして出てきます。作業はセッションごとにまとまり、同じ操作の重複は省かれます。Claude Code や Codex CLI などのコーディング agent は、これを読んでさっきまでの作業を知ることができます。
+このコマンドで、直近 2 時間の作業が Markdown のタイムラインとして出てきます。作業はセッションごとにまとまり、同じ操作の重複は省かれます。Claude Code や Codex CLI などのコーディングエージェントは、これを読んでさっきまでの作業を知ることができます。
 
 ## できること
 
 <CardGroup cols={2}>
   <Card title="作業の再開" icon="history">
-    「さっきの続きをやって」と頼めば、agent がタイムラインを読みます。中断する前に見ていた PR や、編集していたファイル、調べていたページがわかります。
+    「さっきの続きをやって」と頼めば、エージェントがタイムラインを読みます。中断する前に見ていた PR や、編集していたファイル、調べていたページがわかります。
   </Card>
   <Card title="操作の検索" icon="search">
     「昨日見ていた Stripe のドキュメントはどれだっけ」にも答えられます。記録したイベントを、期間やアプリ、イベントの種類で絞って取り出せます。
   </Card>
   <Card title="日報やスタンドアップ" icon="clipboard-list">
-    1 日分のタイムラインを agent に渡して、日報や作業ログの下書きを作れます。
+    1 日分のタイムラインをエージェントに渡して、日報や作業ログの下書きを作れます。
   </Card>
-  <Card title="agent に文脈を渡す" icon="bot">
-    主な agent とは CLI か MCP でつながります。使い方を書いたスキルのファイルも同梱しています。Claude Desktop のように CLI を実行できないチャットアプリとは MCP でつながります。
+  <Card title="エージェントに文脈を渡す" icon="bot">
+    主なエージェントとは CLI か MCP でつながります。使い方を書いたスキルのファイルも同梱しています。Claude Desktop のように CLI を実行できないチャットアプリとは MCP でつながります。
   </Card>
 </CardGroup>
 
@@ -51,8 +51,8 @@ zanei timeline --since 2h
 
 ```mermaid
 flowchart LR
-  A["Collector<br/>(OS のイベントを受け取る)"] --> B["Normalizer<br/>(形をそろえる)"]
-  B --> C["Privacy Filter<br/>(除外と伏せ字)"]
+  A["コレクター<br/>(OS のイベントを受け取る)"] --> B["ノーマライザー<br/>(形をそろえる)"]
+  B --> C["プライバシーフィルター<br/>(除外と伏せ字)"]
   C --> D[("SQLite のデータベース<br/>既定で 48 時間保持")]
   D --> E["CLI<br/>timeline / query / export"]
   D --> F["MCP サーバー<br/>(読み取り専用)"]
@@ -67,11 +67,11 @@ flowchart LR
 | [CLI](/ja/reference/cli) | 中心になる使い方です。記録の開始と停止、権限の診断、タイムラインの取得、フィルタの管理まで、`zanei` コマンド 1 つで行います。 |
 | [MCP サーバー](/ja/reference/mcp) | 同じデータベースを読み取り専用で見せます。Claude Desktop のように CLI を実行できないチャットアプリは、これでつながります。 |
 
-agent には、[`zanei setup`](/ja/agents/setup) がスキルも用意します。スキルは、いつ Zanei を呼べばよいかを agent に伝える指示です。スキルに対応した agent には配置し、それ以外の CLI の agent には指示を表示します。MCP のツールは、説明を MCP の中で agent に伝えます。
+エージェントには、[`zanei setup`](/ja/agents/setup) がスキルも用意します。スキルは、いつ Zanei を呼べばよいかをエージェントに伝える指示です。スキルに対応したエージェントには配置し、それ以外の CLI のエージェントには指示を表示します。MCP のツールは、説明を MCP の中でエージェントに伝えます。
 
 ## 対応環境
 
-- リリース版のバイナリは署名と公証（notarization）を済ませてあり、ほかのランタイムは要りません。`brew install kentoshimizu/tap/zanei` でインストールできます。
+- リリース版のバイナリは署名と公証（ノータリゼーション）を済ませてあり、ほかのランタイムは要りません。`brew install kentoshimizu/tap/zanei` でインストールできます。
 - ブラウザの URL の記録は **Google Chrome** と **Safari** に対応しています。理由とブラウザごとの扱いは[イベントリファレンス](/ja/reference/events)を参照してください。
 - 通話の文字起こしは、macOS 26 以降の Apple silicon で使えます。ブラウザでの通話は、Chrome と Safari のときだけです。
 - Windows と Linux への対応は今後の予定です。
@@ -85,7 +85,7 @@ agent には、[`zanei setup`](/ja/agents/setup) がスキルも用意します�
   <Card title="プライバシーモデル" href="/ja/guides/privacy" icon="shield-check">
     何を記録し、何を記録しないか。
   </Card>
-  <Card title="Agent 連携" href="/ja/agents" icon="bot">
+  <Card title="エージェント連携" href="/ja/agents" icon="bot">
     Claude Code、Codex、opencode、Claude Desktop、pi とのつなぎ方。
   </Card>
   <Card title="CLI リファレンス" href="/ja/reference/cli" icon="terminal">
