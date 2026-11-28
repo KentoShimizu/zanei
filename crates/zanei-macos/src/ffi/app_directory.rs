@@ -185,7 +185,7 @@ fn create_cf_string(value: &str) -> Result<OwnedCf, NativeAppDirectoryError> {
         .ok_or_else(|| NativeAppDirectoryError::new("failed to allocate Core Foundation string"))
 }
 
-fn cf_string(value: CfString) -> Result<String, NativeAppDirectoryError> {
+pub(crate) fn cf_string(value: CfString) -> Result<String, NativeAppDirectoryError> {
     let length = unsafe { CFStringGetLength(value) };
     let capacity = unsafe { CFStringGetMaximumSizeForEncoding(length, UTF8_ENCODING) }
         .checked_add(1)

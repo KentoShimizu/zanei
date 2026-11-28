@@ -72,6 +72,7 @@ pub enum WorkspaceEvent {
     Activated(ApplicationInfo),
     Launched(ApplicationInfo),
     Terminated(ApplicationInfo),
+    WillSleep,
     DidWake,
 }
 
@@ -357,6 +358,7 @@ fn process_workspace_event(
             let raw_event = lifecycle_raw_event("app.terminate", &app, EventData::AppTerminate);
             (WorkspaceEvent::Terminated(app), Some(raw_event))
         }
+        NativeWorkspaceEvent::WillSleep => (WorkspaceEvent::WillSleep, None),
         NativeWorkspaceEvent::DidWake => (WorkspaceEvent::DidWake, None),
     };
 

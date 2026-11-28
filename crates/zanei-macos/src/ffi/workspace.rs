@@ -55,6 +55,7 @@ pub(crate) enum NativeWorkspaceEvent {
     Activated(NativeApplication),
     Launched(NativeApplication),
     Terminated(NativeApplication),
+    WillSleep,
     DidWake,
 }
 
@@ -129,6 +130,12 @@ impl NativeWorkspaceObserver {
                 observer.as_ptr(),
                 c"zaneiTerminated:",
                 NSWorkspaceDidTerminateApplicationNotification,
+            );
+            add_observer(
+                notification_center,
+                observer.as_ptr(),
+                c"zaneiWillSleep:",
+                NSWorkspaceWillSleepNotification,
             );
             add_observer(
                 notification_center,
@@ -238,6 +245,7 @@ enum NotificationKind {
     Activated,
     Launched,
     Terminated,
+    WillSleep,
     DidWake,
 }
 
@@ -250,6 +258,7 @@ unsafe impl Send for QueuedNotification {}
 
 fn decode_notification(queued: QueuedNotification) -> Option<NativeWorkspaceEvent> {
     match queued.kind {
+        NotificationKind::WillSleep => Some(NativeWorkspaceEvent::WillSleep),
         NotificationKind::DidWake => Some(NativeWorkspaceEvent::DidWake),
         kind => {
             let notification = queued.notification.as_ptr();
@@ -261,7 +270,7 @@ fn decode_notification(queued: QueuedNotification) -> Option<NativeWorkspaceEven
                 NotificationKind::Activated => NativeWorkspaceEvent::Activated(app),
                 NotificationKind::Launched => NativeWorkspaceEvent::Launched(app),
                 NotificationKind::Terminated => NativeWorkspaceEvent::Terminated(app),
-                NotificationKind::DidWake => unreachable!(),
+                NotificationKind::WillSleep | NotificationKind::DidWake => unreachable!(),
             })
         }
     }
@@ -309,6 +318,10 @@ extern "C" fn launched_callback(observer: ObjcId, _command: ObjcSel, notificatio
 
 extern "C" fn terminated_callback(observer: ObjcId, _command: ObjcSel, notification: ObjcId) {
     enqueue_callback(observer, notification, NotificationKind::Terminated);
+}
+
+extern "C" fn sleep_callback(observer: ObjcId, _command: ObjcSel, notification: ObjcId) {
+    enqueue_callback(observer, notification, NotificationKind::WillSleep);
 }
 
 extern "C" fn wake_callback(observer: ObjcId, _command: ObjcSel, notification: ObjcId) {
@@ -385,6 +398,11 @@ unsafe fn create_observer_class() -> Result<ObjcId, &'static str> {
         (c"zaneiTerminated:", unsafe {
             transmute::<extern "C" fn(ObjcId, ObjcSel, ObjcId), unsafe extern "C" fn()>(
                 terminated_callback,
+            )
+        }),
+        (c"zaneiWillSleep:", unsafe {
+            transmute::<extern "C" fn(ObjcId, ObjcSel, ObjcId), unsafe extern "C" fn()>(
+                sleep_callback,
             )
         }),
         (c"zaneiDidWake:", unsafe {
@@ -561,6 +579,7 @@ unsafe extern "C" {
     static NSWorkspaceDidActivateApplicationNotification: ObjcId;
     static NSWorkspaceDidLaunchApplicationNotification: ObjcId;
     static NSWorkspaceDidTerminateApplicationNotification: ObjcId;
+    static NSWorkspaceWillSleepNotification: ObjcId;
     static NSWorkspaceDidWakeNotification: ObjcId;
     static NSWorkspaceApplicationKey: ObjcId;
 }
