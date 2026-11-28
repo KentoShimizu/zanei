@@ -12,7 +12,10 @@ use std::{
 use zanei_collector::RawEvent;
 use zanei_core::schema::{App, EmptyData, Event, EventData, Redaction, Window};
 
-use super::{AudioInputSystem, InputProcess, OpenUses, Output, attribute, recorded_open_uses, run};
+use super::{
+    AudioInputSystem, InputProcess, OpenUses, Output, State, Wake, attribute, lock,
+    recorded_open_uses, run,
+};
 use crate::workspace::{ApplicationActivationPolicy, ApplicationInfo, WorkspaceEvent};
 
 const ZOOM: i64 = 10;
@@ -23,13 +26,19 @@ const SLACK: i64 = 30;
 const SPEECH: i64 = 40;
 
 enum Step {
+    /// A change notification with the processes using input after it.
     Input(Vec<InputProcess>),
+    /// The processes changed without a notification; the periodic check comes.
+    Reconcile(Vec<InputProcess>),
+    /// The audio service restarted; reinstalling listeners gives `listen`.
+    Restart(Vec<InputProcess>, Result<(), String>),
     Lifecycle(WorkspaceEvent),
 }
 
 struct FakeSystem {
     steps: VecDeque<Step>,
     current: Vec<InputProcess>,
+    listen: Result<(), String>,
     lifecycle: SyncSender<WorkspaceEvent>,
     stop: Arc<AtomicBool>,
     events: Receiver<RawEvent>,
@@ -44,20 +53,34 @@ impl FakeSystem {
 }
 
 impl AudioInputSystem for FakeSystem {
-    fn wait_for_change(&mut self, _timeout: Duration) -> bool {
+    /// A scripted failure happens once; the next install succeeds.
+    fn listen(&mut self) -> Result<(), String> {
+        std::mem::replace(&mut self.listen, Ok(()))
+    }
+
+    fn wait(&mut self, _timeout: Duration) -> Wake {
         self.drain();
         match self.steps.pop_front() {
             Some(Step::Input(processes)) => {
                 self.current = processes;
-                true
+                Wake::Changed
+            }
+            Some(Step::Reconcile(processes)) => {
+                self.current = processes;
+                Wake::Reconcile
+            }
+            Some(Step::Restart(processes, listen)) => {
+                self.current = processes;
+                self.listen = listen;
+                Wake::ServiceRestarted
             }
             Some(Step::Lifecycle(event)) => {
                 self.lifecycle.send(event).expect("lifecycle queue");
-                false
+                Wake::Quiet
             }
             None => {
                 self.stop.store(true, Ordering::Release);
-                false
+                Wake::Quiet
             }
         }
     }
@@ -129,15 +152,28 @@ fn describe(event: RawEvent) -> String {
     }
 }
 
+fn state(uses: OpenUses) -> State {
+    State {
+        uses: Mutex::new(uses),
+        degraded: Mutex::new(None),
+    }
+}
+
 /// Runs the collector loop over `steps` and returns the events written before each step
-/// and, last, those written when the loop stopped.
-fn run_steps(initial: Vec<InputProcess>, steps: Vec<Step>, uses: OpenUses) -> Vec<Vec<String>> {
-    let (sender, events) = sync_channel(64);
+/// and, last, those written when the loop stopped. `queue` bounds the events in flight.
+fn run_on(
+    initial: Vec<InputProcess>,
+    steps: Vec<Step>,
+    state: &State,
+    queue: usize,
+) -> Vec<Vec<String>> {
+    let (sender, events) = sync_channel(queue);
     let (lifecycle_sender, lifecycle) = sync_channel(8);
     let stop = Arc::new(AtomicBool::new(false));
     let mut system = FakeSystem {
         steps: steps.into(),
         current: initial,
+        listen: Ok(()),
         lifecycle: lifecycle_sender,
         stop: Arc::clone(&stop),
         events,
@@ -148,10 +184,13 @@ fn run_steps(initial: Vec<InputProcess>, steps: Vec<Step>, uses: OpenUses) -> Ve
         sender: &sender,
         dropped: &dropped,
     };
-    run(&mut system, &lifecycle, &stop, &Mutex::new(uses), &output);
+    run(&mut system, &lifecycle, &stop, state, &output);
     system.drain();
-    assert_eq!(dropped.load(Ordering::Relaxed), 0);
     system.batches
+}
+
+fn run_steps(initial: Vec<InputProcess>, steps: Vec<Step>, uses: OpenUses) -> Vec<Vec<String>> {
+    run_on(initial, steps, &state(uses), 64)
 }
 
 #[test]
@@ -262,6 +301,71 @@ fn uses_the_store_left_open_are_closed_or_kept_on_start() {
             vec!["audio_input.stop Google Chrome", "audio_input.stop zoom.us"],
         ]
     );
+}
+
+#[test]
+fn events_that_did_not_fit_the_queue_are_written_later_not_lost() {
+    let state = state(OpenUses::default());
+    let in_use = || {
+        vec![
+            process(ZOOM, Some(ZOOM)),
+            process(CHROME_HELPER, Some(CHROME)),
+        ]
+    };
+
+    // One slot: Chrome's start fits, Zoom's does not and is written by the reconciliation.
+    // On exit only one stop fits; Zoom's use stays open instead of vanishing.
+    let batches = run_on(in_use(), vec![Step::Reconcile(in_use())], &state, 1);
+    assert_eq!(
+        batches,
+        [
+            vec!["audio_input.start Google Chrome [Meet - Weekly]"],
+            vec!["audio_input.start zoom.us"],
+            vec!["audio_input.stop Google Chrome"],
+        ]
+    );
+
+    // The next start closes it.
+    let batches = run_on(Vec::new(), Vec::new(), &state, 1);
+    assert_eq!(batches, [vec!["audio_input.stop zoom.us"], vec![]]);
+}
+
+#[test]
+fn a_restart_of_the_audio_service_reinstalls_listeners_and_reconciles() {
+    let state = state(OpenUses::default());
+    let failed = Err("CoreAudio rejected a change listener (status 1)".to_owned());
+
+    let batches = run_on(
+        vec![process(ZOOM, Some(ZOOM))],
+        vec![
+            // Zoom stopped while the service restarted; no change notification came.
+            Step::Restart(Vec::new(), failed),
+            Step::Reconcile(vec![process(SLACK, Some(SLACK))]),
+        ],
+        &state,
+        64,
+    );
+
+    assert_eq!(batches[1], ["audio_input.stop zoom.us"]);
+    assert_eq!(batches[2], ["audio_input.start Slack"]);
+    // The periodic reconciliation retried the failed reinstall and cleared the report.
+    assert_eq!(lock(&state.degraded).clone(), None);
+}
+
+#[test]
+fn a_failed_listener_install_is_reported_as_degraded() {
+    let state = state(OpenUses::default());
+    let failed = Err("CoreAudio rejected a change listener (status 1)".to_owned());
+
+    run_on(
+        Vec::new(),
+        vec![Step::Restart(Vec::new(), failed)],
+        &state,
+        64,
+    );
+
+    let degraded = lock(&state.degraded).clone().expect("degraded");
+    assert!(degraded.starts_with("CoreAudio rejected a change listener"));
 }
 
 #[test]

@@ -5,6 +5,8 @@
 //! stops alternate per app: an orderly end of recording (stop, pause, sleep) closes every
 //! open use, a start of recording opens one for each app already using input, and uses
 //! the store still records as open (after a crash) are reconciled on the next start.
+//! A use changes only once its event was handed on, so an event that could not be sent
+//! is written by a later reconciliation instead of leaving a start or a stop missing.
 
 use std::{
     collections::BTreeMap,
@@ -13,10 +15,10 @@ use std::{
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
-        mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+        mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use zanei_collector::{Capability, Collector, CollectorError, RawEvent};
@@ -29,12 +31,17 @@ use crate::{
 
 const SOURCE: &str = "macos.coreaudio";
 const RUN_LOOP_SLICE: Duration = Duration::from_millis(100);
+// Design limit: a lost change notification is corrected within this interval; listeners
+// make ordinary changes immediate, so shorten it only if a slower correction is observed.
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
+const CLOSE_RETRY_INTERVAL: Duration = Duration::from_millis(10);
+const CLOSE_ATTEMPTS: usize = 100;
 const CHANGE_QUEUE_CAPACITY: usize = 1;
 const NO_CAPABILITIES: [Capability; 0] = [];
 
 pub struct AudioInputCollector {
     lifecycle: Arc<Mutex<Receiver<WorkspaceEvent>>>,
-    uses: Arc<Mutex<OpenUses>>,
+    state: Arc<State>,
     worker: Option<Worker>,
     dropped_events: Arc<AtomicU64>,
 }
@@ -50,7 +57,7 @@ impl AudioInputCollector {
     pub fn new(lifecycle: Receiver<WorkspaceEvent>) -> Self {
         Self {
             lifecycle: Arc::new(Mutex::new(lifecycle)),
-            uses: Arc::default(),
+            state: Arc::default(),
             worker: None,
             dropped_events: Arc::new(AtomicU64::new(0)),
         }
@@ -65,7 +72,13 @@ impl AudioInputCollector {
     /// Adopts the uses the store records as open, so that the next start closes the ones
     /// that ended while nothing was recording instead of leaving them open.
     pub fn restore(&self, open: Vec<App>) {
-        *lock(&self.uses) = OpenUses::from_apps(open);
+        *lock(&self.state.uses) = OpenUses::from_apps(open);
+    }
+
+    /// Why changes are noticed only by the periodic reconciliation, while that lasts.
+    #[must_use]
+    pub fn degraded_reason(&self) -> Option<String> {
+        lock(&self.state.degraded).clone()
     }
 
     #[must_use]
@@ -92,7 +105,7 @@ impl Collector for AudioInputCollector {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let lifecycle = Arc::clone(&self.lifecycle);
-        let uses = Arc::clone(&self.uses);
+        let state = Arc::clone(&self.state);
         let dropped = Arc::clone(&self.dropped_events);
         let handle = thread::Builder::new()
             .name("zanei-audio-input".to_owned())
@@ -102,7 +115,13 @@ impl Collector for AudioInputCollector {
                     sender: &sender,
                     dropped: &dropped,
                 };
-                run(&mut system, &lock(&lifecycle), &thread_stop, &uses, &output);
+                run(
+                    &mut system,
+                    &lock(&lifecycle),
+                    &thread_stop,
+                    &state,
+                    &output,
+                );
             })
             .map_err(|error| CollectorError::Start {
                 collector: self.name().to_owned(),
@@ -153,9 +172,21 @@ struct InputProcess {
     responsible_pid: Option<i64>,
 }
 
+/// What ended a wait for changes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Wake {
+    Quiet,
+    Changed,
+    /// Time to reread the processes even without a notification.
+    Reconcile,
+    /// The audio service restarted and dropped every listener.
+    ServiceRestarted,
+}
+
 trait AudioInputSystem {
-    /// Waits up to `timeout` for a change in which processes run audio input.
-    fn wait_for_change(&mut self, timeout: Duration) -> bool;
+    /// Installs the change listeners afresh, replacing any earlier ones.
+    fn listen(&mut self) -> Result<(), String>;
+    fn wait(&mut self, timeout: Duration) -> Wake;
     /// The processes running audio input, or `None` when CoreAudio did not answer.
     fn input_processes(&self) -> Option<Vec<InputProcess>>;
     fn running_applications(&self) -> Vec<ApplicationInfo>;
@@ -164,30 +195,52 @@ trait AudioInputSystem {
 }
 
 struct NativeAudioInput {
+    sender: SyncSender<()>,
     changes: Receiver<()>,
-    listeners: audio_process::ProcessListeners,
+    restarted: Arc<AtomicBool>,
+    listeners: Option<audio_process::ProcessListeners>,
+    last_reconcile: Instant,
 }
 
 impl NativeAudioInput {
     fn new() -> Self {
         let (sender, changes) = sync_channel(CHANGE_QUEUE_CAPACITY);
         Self {
+            sender,
             changes,
-            listeners: audio_process::ProcessListeners::new(sender),
+            restarted: Arc::default(),
+            listeners: None,
+            last_reconcile: Instant::now(),
         }
     }
 }
 
 impl AudioInputSystem for NativeAudioInput {
-    fn wait_for_change(&mut self, timeout: Duration) -> bool {
-        match self.changes.recv_timeout(timeout) {
-            Ok(()) => {
-                // A new process may hold input next; watch it before the snapshot.
-                self.listeners.watch_new_processes();
-                true
-            }
-            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => false,
+    fn listen(&mut self) -> Result<(), String> {
+        self.listeners = None;
+        self.restarted.store(false, Ordering::Release);
+        self.listeners = Some(audio_process::ProcessListeners::new(
+            audio_process::Wakeup {
+                changes: self.sender.clone(),
+                restarted: Arc::clone(&self.restarted),
+            },
+        )?);
+        Ok(())
+    }
+
+    fn wait(&mut self, timeout: Duration) -> Wake {
+        let wake = match self.changes.recv_timeout(timeout) {
+            Ok(()) if self.restarted.swap(false, Ordering::AcqRel) => Wake::ServiceRestarted,
+            Ok(()) => Wake::Changed,
+            Err(_) if self.last_reconcile.elapsed() >= RECONCILE_INTERVAL => Wake::Reconcile,
+            Err(_) => return Wake::Quiet,
+        };
+        self.last_reconcile = Instant::now();
+        if let Some(listeners) = &mut self.listeners {
+            // A new process may hold input next; watch it before the snapshot.
+            listeners.watch_new_processes();
         }
+        wake
     }
 
     fn input_processes(&self) -> Option<Vec<InputProcess>> {
@@ -226,8 +279,8 @@ struct Output<'a> {
 }
 
 impl Output<'_> {
-    fn send(&self, data: EventData, app: App, window: Option<Window>) {
-        let event = RawEvent {
+    fn send(&self, data: EventData, app: App, window: Option<Window>) -> Result<(), Unsent> {
+        let sent = self.sender.try_send(RawEvent {
             observed_at: None,
             source: SOURCE.to_owned(),
             event_type: data.event_type().to_owned(),
@@ -236,14 +289,38 @@ impl Output<'_> {
             element: None,
             data,
             capture_context: Default::default(),
-        };
-        if self.sender.try_send(event).is_err() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-        }
+        });
+        sent.map_err(|error| match error {
+            TrySendError::Full(_) => Unsent::Full,
+            TrySendError::Disconnected(_) => Unsent::Disconnected,
+        })
     }
 
-    fn stop(&self, app: App) {
-        self.send(EventData::AudioInputStop(EmptyData {}), app, None);
+    fn stop(&self, app: App) -> Result<(), Unsent> {
+        self.send(EventData::AudioInputStop(EmptyData {}), app, None)
+    }
+}
+
+enum Unsent {
+    Full,
+    Disconnected,
+}
+
+/// What the worker shares with its collector across restarts.
+#[derive(Default)]
+struct State {
+    uses: Mutex<OpenUses>,
+    degraded: Mutex<Option<String>>,
+}
+
+impl State {
+    fn listening(&self, result: &Result<(), String>) {
+        *lock(&self.degraded) = result.as_ref().err().map(|reason| {
+            format!(
+                "{reason}; changes in microphone use are noticed within {} seconds",
+                RECONCILE_INTERVAL.as_secs()
+            )
+        });
     }
 }
 
@@ -251,19 +328,26 @@ fn run(
     system: &mut impl AudioInputSystem,
     lifecycle: &Receiver<WorkspaceEvent>,
     stop: &AtomicBool,
-    uses: &Mutex<OpenUses>,
+    state: &State,
     output: &Output<'_>,
 ) {
     // Notifications from before this start describe a sleep that is already over.
     lifecycle.try_iter().for_each(drop);
-    record_current(system, uses, output);
+    let mut listening = system.listen();
+    state.listening(&listening);
+    record_current(system, &state.uses, output);
     let mut asleep = false;
     while !stop.load(Ordering::Acquire) {
-        let mut changed = system.wait_for_change(RUN_LOOP_SLICE);
+        let wake = system.wait(RUN_LOOP_SLICE);
+        let mut changed = wake != Wake::Quiet;
+        if wake == Wake::ServiceRestarted || wake == Wake::Reconcile && listening.is_err() {
+            listening = system.listen();
+            state.listening(&listening);
+        }
         for event in lifecycle.try_iter() {
             match event {
                 WorkspaceEvent::WillSleep => {
-                    close_all(uses, output);
+                    close_all(&state.uses, output);
                     asleep = true;
                 }
                 WorkspaceEvent::DidWake => {
@@ -276,12 +360,14 @@ fn run(
             }
         }
         if changed && !asleep && !stop.load(Ordering::Acquire) {
-            record_current(system, uses, output);
+            record_current(system, &state.uses, output);
         }
     }
-    close_all(uses, output);
+    close_all(&state.uses, output);
 }
 
+/// Moves the open uses toward the apps using input now. A use opens or closes only when
+/// its event was handed on; the rest stays a difference for the next reconciliation.
 fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output: &Output<'_>) {
     // An unanswered read says nothing about who uses input; keep the open uses as they are.
     let Some(processes) = system.input_processes() else {
@@ -294,17 +380,47 @@ fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output
             current.entry(AppKey::of(&app)).or_insert(app);
         }
     }
-    let (stopped, started) = lock(uses).update(current);
-    stopped.into_iter().for_each(|app| output.stop(app));
-    for app in started {
+    let mut uses = lock(uses);
+    uses.open
+        .retain(|key, app| current.contains_key(key) || output.stop(app.clone()).is_err());
+    for (key, app) in current {
+        if uses.open.contains_key(&key) {
+            continue;
+        }
         let window = app.pid.and_then(|pid| system.front_window(pid));
-        output.send(EventData::AudioInputStart(EmptyData {}), app, window);
+        let start = EventData::AudioInputStart(EmptyData {});
+        if output.send(start, app.clone(), window).is_ok() {
+            uses.open.insert(key, app);
+        }
     }
 }
 
+/// Closes every open use, retrying while the queue is full. A use whose stop still
+/// cannot be sent stays open, so the next start closes it (or the next recorder, from
+/// the store).
 fn close_all(uses: &Mutex<OpenUses>, output: &Output<'_>) {
-    let (stopped, _) = lock(uses).update(BTreeMap::new());
-    stopped.into_iter().for_each(|app| output.stop(app));
+    for _ in 0..CLOSE_ATTEMPTS {
+        let mut uses = lock(uses);
+        let mut disconnected = false;
+        uses.open.retain(|_, app| match output.stop(app.clone()) {
+            Ok(()) => false,
+            Err(Unsent::Full) => true,
+            Err(Unsent::Disconnected) => {
+                disconnected = true;
+                true
+            }
+        });
+        if uses.open.is_empty() {
+            return;
+        }
+        if disconnected {
+            break;
+        }
+        drop(uses);
+        thread::sleep(CLOSE_RETRY_INTERVAL);
+    }
+    let unsent = lock(uses).open.len() as u64;
+    output.dropped.fetch_add(unsent, Ordering::Relaxed);
 }
 
 /// The app a process's audio input belongs to: the app of the process macOS holds
@@ -380,27 +496,6 @@ impl OpenUses {
                 .map(|app| (AppKey::of(&app), app))
                 .collect(),
         }
-    }
-
-    /// Moves to the apps using input now. Returns the uses that ended, as recorded at
-    /// their start, and the ones that began; an app in both stays open untouched.
-    fn update(&mut self, current: BTreeMap<AppKey, App>) -> (Vec<App>, Vec<App>) {
-        let mut stopped = Vec::new();
-        self.open.retain(|key, app| {
-            let keep = current.contains_key(key);
-            if !keep {
-                stopped.push(app.clone());
-            }
-            keep
-        });
-        let mut started = Vec::new();
-        for (key, app) in current {
-            self.open.entry(key).or_insert_with(|| {
-                started.push(app.clone());
-                app
-            });
-        }
-        (stopped, started)
     }
 }
 

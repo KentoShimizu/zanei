@@ -8,10 +8,10 @@ use std::{
     ffi::{CStr, c_char, c_void},
     mem::{size_of, size_of_val, transmute},
     path::PathBuf,
-    ptr,
+    ptr, slice,
     sync::{
-        Mutex, OnceLock, PoisonError,
-        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex, OnceLock, PoisonError,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::SyncSender,
     },
 };
@@ -36,6 +36,7 @@ const PROCESS_OBJECT_LIST: u32 = u32::from_be_bytes(*b"prs#");
 const PROCESS_PID: u32 = u32::from_be_bytes(*b"ppid");
 const PROCESS_BUNDLE_ID: u32 = u32::from_be_bytes(*b"pbid");
 const PROCESS_IS_RUNNING_INPUT: u32 = u32::from_be_bytes(*b"piri");
+const SERVICE_RESTARTED: u32 = u32::from_be_bytes(*b"srst");
 const NO_ERROR: OsStatus = 0;
 const PATH_BUFFER_BYTES: usize = 4 * 1024;
 const RTLD_DEFAULT: *mut c_void = -2_isize as *mut c_void;
@@ -169,36 +170,49 @@ pub(crate) fn responsible_pid(pid: i32) -> Option<i32> {
     (responsible > 0).then_some(responsible)
 }
 
-/// Change listeners on the process list and on each process's input state.
+/// Change listeners on the process list, on each process's input state, and on a
+/// restart of the audio service, which drops every registration.
 ///
 /// The HAL calls back on its own thread with a registration id, never a pointer, so a
-/// callback racing with removal finds no sender instead of freed memory.
+/// callback racing with removal finds no wake-up instead of freed memory.
 pub(crate) struct ProcessListeners {
     id: usize,
+    system: Vec<u32>,
     watched: BTreeSet<AudioObjectId>,
 }
 
+/// Where a callback reports: a wake-up, and whether the audio service restarted.
+pub(crate) struct Wakeup {
+    pub(crate) changes: SyncSender<()>,
+    pub(crate) restarted: Arc<AtomicBool>,
+}
+
 static NEXT_LISTENER_ID: AtomicUsize = AtomicUsize::new(1);
-static SENDERS: Mutex<BTreeMap<usize, SyncSender<()>>> = Mutex::new(BTreeMap::new());
+static WAKEUPS: Mutex<BTreeMap<usize, Wakeup>> = Mutex::new(BTreeMap::new());
 
 impl ProcessListeners {
-    pub(crate) fn new(changes: SyncSender<()>) -> Self {
+    /// Registers the listeners. Fails when the HAL rejects one on the system object;
+    /// a process listener that fails is retried by the next `watch_new_processes`.
+    pub(crate) fn new(wakeup: Wakeup) -> Result<Self, String> {
         let id = NEXT_LISTENER_ID.fetch_add(1, Ordering::Relaxed);
-        SENDERS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(id, changes);
+        lock_wakeups().insert(id, wakeup);
         let mut listeners = Self {
             id,
+            system: Vec::new(),
             watched: BTreeSet::new(),
         };
-        listeners.register(
-            AudioObjectAddPropertyListener,
-            SYSTEM_OBJECT,
-            PROCESS_OBJECT_LIST,
-        );
+        for selector in [PROCESS_OBJECT_LIST, SERVICE_RESTARTED] {
+            let status =
+                listeners.register(AudioObjectAddPropertyListener, SYSTEM_OBJECT, selector);
+            if status != NO_ERROR {
+                return Err(format!(
+                    "CoreAudio rejected a change listener (status {status})"
+                ));
+            }
+            listeners.system.push(selector);
+        }
         listeners.watch_new_processes();
-        listeners
+        Ok(listeners)
     }
 
     /// Adds input listeners for processes that appeared since the last call and forgets
@@ -207,52 +221,62 @@ impl ProcessListeners {
         let Some(current) = process_objects() else {
             return;
         };
-        let current: BTreeSet<_> = current.into_iter().collect();
-        for object in current.difference(&self.watched) {
-            self.register(
-                AudioObjectAddPropertyListener,
-                *object,
-                PROCESS_IS_RUNNING_INPUT,
-            );
-        }
-        self.watched = current;
+        let add = AudioObjectAddPropertyListener;
+        let watched = current
+            .into_iter()
+            .filter(|object| {
+                self.watched.contains(object)
+                    || self.register(add, *object, PROCESS_IS_RUNNING_INPUT) == NO_ERROR
+            })
+            .collect();
+        self.watched = watched;
     }
 
     /// Adds or removes this registration; removal from a vanished object just fails.
-    fn register(&self, call: Registration, object: AudioObjectId, selector: u32) {
+    fn register(&self, call: Registration, object: AudioObjectId, selector: u32) -> OsStatus {
         // SAFETY: the callback is a static function and the client data is only an id.
-        unsafe { call(object, &address(selector), changed, self.id as *mut c_void) };
+        unsafe { call(object, &address(selector), changed, self.id as *mut c_void) }
     }
 }
 
 impl Drop for ProcessListeners {
     fn drop(&mut self) {
-        SENDERS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.id);
+        lock_wakeups().remove(&self.id);
         let remove = AudioObjectRemovePropertyListener;
-        self.register(remove, SYSTEM_OBJECT, PROCESS_OBJECT_LIST);
+        for selector in &self.system {
+            self.register(remove, SYSTEM_OBJECT, *selector);
+        }
         for object in &self.watched {
             self.register(remove, *object, PROCESS_IS_RUNNING_INPUT);
         }
     }
 }
 
+fn lock_wakeups() -> std::sync::MutexGuard<'static, BTreeMap<usize, Wakeup>> {
+    WAKEUPS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 unsafe extern "C" fn changed(
     _object: AudioObjectId,
-    _count: u32,
-    _addresses: *const PropertyAddress,
+    count: u32,
+    addresses: *const PropertyAddress,
     client: *mut c_void,
 ) -> OsStatus {
-    let id = client as usize;
-    if let Some(sender) = SENDERS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&id)
-    {
+    let addresses = if addresses.is_null() {
+        &[][..]
+    } else {
+        // SAFETY: the HAL passes `count` valid addresses.
+        unsafe { slice::from_raw_parts(addresses, count as usize) }
+    };
+    if let Some(wakeup) = lock_wakeups().get(&(client as usize)) {
+        if addresses
+            .iter()
+            .any(|address| address.selector == SERVICE_RESTARTED)
+        {
+            wakeup.restarted.store(true, Ordering::Release);
+        }
         // A full queue already holds a pending wake-up, which is all a change needs.
-        let _ = sender.try_send(());
+        let _ = wakeup.changes.try_send(());
     }
     NO_ERROR
 }
