@@ -236,6 +236,8 @@ pub enum EventData {
     ClipboardCopy(ClipboardCopyData),
     ClipboardPaste(ClipboardPasteData),
     ContentSnapshot(ContentSnapshotData),
+    AudioInputStart(EmptyData),
+    AudioInputStop(EmptyData),
 }
 
 impl EventData {
@@ -261,6 +263,8 @@ impl EventData {
             "clipboard.copy" => from_value(value, Self::ClipboardCopy),
             "clipboard.paste" => from_value(value, Self::ClipboardPaste),
             "content.snapshot" => from_value(value, Self::ContentSnapshot),
+            "audio_input.start" => from_value(value, Self::AudioInputStart),
+            "audio_input.stop" => from_value(value, Self::AudioInputStop),
             _ => Err(<serde_json::Error as serde::de::Error>::custom(format!(
                 "unknown event type: {event_type}"
             ))),
@@ -283,6 +287,8 @@ impl EventData {
             Self::ClipboardCopy(_) => "clipboard.copy",
             Self::ClipboardPaste(_) => "clipboard.paste",
             Self::ContentSnapshot(_) => "content.snapshot",
+            Self::AudioInputStart(_) => "audio_input.start",
+            Self::AudioInputStop(_) => "audio_input.stop",
         }
     }
 
@@ -300,7 +306,9 @@ impl Serialize for EventData {
             Self::AppActivate(value)
             | Self::AppLaunch(value)
             | Self::AppTerminate(value)
-            | Self::WindowFocus(value) => value.serialize(serializer),
+            | Self::WindowFocus(value)
+            | Self::AudioInputStart(value)
+            | Self::AudioInputStop(value) => value.serialize(serializer),
             Self::WindowTitle(value) => value.serialize(serializer),
             Self::UiFocus(value) => value.serialize(serializer),
             Self::UiClick(value) => value.serialize(serializer),

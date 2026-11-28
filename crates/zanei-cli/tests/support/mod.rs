@@ -358,11 +358,19 @@ fn event_payloads() -> Vec<(&'static str, EventData)> {
                 ContentSnapshotTrigger::Settle,
             )),
         ),
+        (
+            "audio_input.start",
+            EventData::AudioInputStart(EmptyData::default()),
+        ),
+        (
+            "audio_input.stop",
+            EventData::AudioInputStop(EmptyData::default()),
+        ),
     ]
 }
 
 fn raw_event(event_type: &str, data: EventData) -> RawEvent {
-    let has_window = !event_type.starts_with("app.");
+    let has_window = !event_type.starts_with("app.") && event_type != "audio_input.stop";
     let has_element = event_type.starts_with("ui.");
     let source = if event_type.starts_with("app.") {
         "macos.workspace"
@@ -373,6 +381,8 @@ fn raw_event(event_type: &str, data: EventData) -> RawEvent {
         "macos.ax"
     } else if event_type.starts_with("browser.") {
         "macos.applescript"
+    } else if event_type.starts_with("audio_input.") {
+        "macos.coreaudio"
     } else {
         "macos.eventtap"
     };

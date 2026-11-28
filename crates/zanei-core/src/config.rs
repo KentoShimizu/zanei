@@ -44,6 +44,7 @@ pub enum CaptureSource {
     Ui,
     Input,
     Browser,
+    AudioInput,
 }
 
 impl CaptureSource {
@@ -55,6 +56,7 @@ impl CaptureSource {
             Self::Ui => "ui",
             Self::Input => "input",
             Self::Browser => "browser",
+            Self::AudioInput => "audio_input",
         }
     }
 }
@@ -120,6 +122,7 @@ impl Default for CaptureConfig {
                 CaptureSource::Ui,
                 CaptureSource::Input,
                 CaptureSource::Browser,
+                CaptureSource::AudioInput,
             ],
             text_content: false,
             content_snapshot: false,
@@ -351,6 +354,7 @@ mod tests {
                 CaptureSource::Ui,
                 CaptureSource::Input,
                 CaptureSource::Browser,
+                CaptureSource::AudioInput,
             ]
         );
         assert!(!config.capture.text_content);

@@ -12,7 +12,7 @@ use zanei_core::schema::{
 const EVENT_SCHEMA: &str = include_str!("../../../docs/public/schema/event.schema.json");
 
 #[test]
-fn all_fourteen_event_types_match_the_json_schema_and_round_trip() {
+fn every_event_type_matches_the_json_schema_and_round_trips() {
     let validator = validator();
     let fixtures = fixtures();
 
@@ -81,6 +81,16 @@ fn schema_and_rust_accept_the_same_boundary_corpus() {
     existing_with_v2["v"] = json!(2);
     let mut existing_with_v4 = envelope("app.launch", json!({}));
     existing_with_v4["v"] = json!(4);
+    let mut existing_with_v5 = envelope("app.launch", json!({}));
+    existing_with_v5["v"] = json!(5);
+    let mut audio_input_with_v1 = envelope("audio_input.start", json!({}));
+    audio_input_with_v1["v"] = json!(1);
+    let mut audio_input_start_without_window = envelope("audio_input.start", json!({}));
+    audio_input_start_without_window["window"] = Value::Null;
+    let mut audio_input_start_element = envelope("audio_input.start", json!({}));
+    audio_input_start_element["element"] = element();
+    let mut audio_input_stop_window = envelope("audio_input.stop", json!({}));
+    audio_input_stop_window["window"] = window();
 
     let mut app_activate_without_window = envelope("app.activate", json!({}));
     app_activate_without_window["window"] = Value::Null;
@@ -153,6 +163,19 @@ fn schema_and_rust_accept_the_same_boundary_corpus() {
         ("content snapshot with v1", content_with_v1, false),
         ("existing event with v2", existing_with_v2, false),
         ("existing event with v4", existing_with_v4, false),
+        ("existing event with v5", existing_with_v5, false),
+        ("audio input with v1", audio_input_with_v1, false),
+        (
+            "audio_input.start without window",
+            audio_input_start_without_window,
+            true,
+        ),
+        (
+            "audio_input.start element",
+            audio_input_start_element,
+            false,
+        ),
+        ("audio_input.stop window", audio_input_stop_window, false),
         (
             "app.activate without window",
             app_activate_without_window,
@@ -754,6 +777,12 @@ fn fixtures() -> Vec<Fixture> {
                 "cutoff": null, "trigger": "unknown"
             }),
         ),
+        fixture(
+            "audio_input.start",
+            json!({}),
+            json!({ "unexpected": true }),
+        ),
+        fixture("audio_input.stop", json!({}), json!({ "unexpected": true })),
     ]
 }
 
@@ -767,7 +796,11 @@ fn fixture(event_type: &'static str, valid_data: Value, invalid_data: Value) -> 
 
 fn envelope(event_type: &str, data: Value) -> Value {
     let mut value = json!({
-        "v": if event_type == "content.snapshot" { 4 } else { 1 },
+        "v": match event_type {
+            "content.snapshot" => 4,
+            "audio_input.start" | "audio_input.stop" => 5,
+            _ => 1,
+        },
         "id": format!("evt_{}", ulid::Ulid::new()),
         "ts": "2026-08-16T12:34:56.789Z",
         "mono_ns": 123456789,
@@ -799,6 +832,7 @@ fn envelope(event_type: &str, data: Value) -> Value {
             | "clipboard.copy"
             | "clipboard.paste"
             | "content.snapshot"
+            | "audio_input.start"
     ) {
         value["window"] = window();
     }

@@ -90,7 +90,9 @@ fn data_body(event: &RawEvent) -> bool {
         | EventData::UiClick(_)
         | EventData::InputScroll(_)
         | EventData::BrowserNavigate(_)
-        | EventData::ContentSnapshot(_) => false,
+        | EventData::ContentSnapshot(_)
+        | EventData::AudioInputStart(_)
+        | EventData::AudioInputStop(_) => false,
     }
 }
 

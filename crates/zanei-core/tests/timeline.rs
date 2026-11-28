@@ -60,6 +60,87 @@ fn idle_gaps_over_five_minutes_split_sessions() {
 }
 
 #[test]
+fn microphone_use_is_named_in_activities_without_taking_over_the_session() {
+    let start = event_in_window(
+        ("zoom.us", "us.zoom.xos"),
+        1,
+        EventData::AudioInputStart(EmptyData {}),
+        Some(Window {
+            title: Some("Zoom Meeting".to_owned()),
+            id: Some(2),
+        }),
+    );
+    let stop = event_in_window(
+        ("zoom.us", "us.zoom.xos"),
+        2,
+        EventData::AudioInputStop(EmptyData {}),
+        None,
+    );
+    let mut events = vec![activate("Safari", "com.apple.Safari", 0), start, stop];
+    for index in 0..6 {
+        let url = format!("https://site{index}.example/");
+        events.push(navigate("Safari", "com.apple.Safari", 10 + index, &url));
+    }
+    let started = "zoom.us started using the microphone in \"Zoom Meeting\"";
+    let stopped = "zoom.us stopped using the microphone";
+
+    let coarse =
+        build(&events, &[], &options(Granularity::Coarse, 4_000)).expect("timeline should build");
+    let fine =
+        build(&events, &[], &options(Granularity::Fine, 4_000)).expect("timeline should build");
+
+    assert_eq!(coarse.sessions.len(), 1);
+    assert_eq!(coarse.sessions[0].app, "Safari");
+    assert_eq!(coarse.sessions[0].activities.len(), 5);
+    assert_eq!(coarse.sessions[0].activities[..2], [started, stopped]);
+    let interactions: Vec<_> = fine.sessions[0]
+        .interactions
+        .as_ref()
+        .expect("fine sessions list interactions")
+        .iter()
+        .map(|interaction| interaction.activity.as_str())
+        .collect();
+    assert_eq!(interactions[1..3], [started, stopped]);
+}
+
+#[test]
+fn background_microphone_use_neither_splits_nor_names_sessions() {
+    let zoom_start = || {
+        event_in_window(
+            ("zoom.us", "us.zoom.xos"),
+            1,
+            EventData::AudioInputStart(EmptyData {}),
+            None,
+        )
+    };
+    let switched = vec![
+        activate("Safari", "com.apple.Safari", 0),
+        zoom_start(),
+        activate("zoom.us", "us.zoom.xos", 10),
+    ];
+    let stayed = vec![
+        activate("Safari", "com.apple.Safari", 0),
+        zoom_start(),
+        activate("Safari", "com.apple.Safari", 10),
+        navigate("Safari", "com.apple.Safari", 11, "https://example.com/a"),
+    ];
+
+    let switched =
+        build(&switched, &[], &options(Granularity::Fine, 4_000)).expect("timeline should build");
+    let stayed =
+        build(&stayed, &[], &options(Granularity::Fine, 4_000)).expect("timeline should build");
+
+    let apps: Vec<_> = switched
+        .sessions
+        .iter()
+        .map(|session| session.app.as_str())
+        .collect();
+    assert_eq!(apps, ["Safari", "zoom.us"]);
+    assert_eq!(stayed.sessions.len(), 1);
+    assert_eq!(stayed.sessions[0].app, "Safari");
+}
+
+#[test]
 fn token_budget_degrades_fine_output_and_truncates_old_sessions() {
     let mut events = Vec::new();
     for index in 0..20 {
@@ -443,20 +524,35 @@ fn navigate(app: &str, bundle_id: &str, seconds: i64, url: &str) -> Event {
 }
 
 fn event(app: &str, bundle_id: &str, seconds: i64, event_type: &str, data: EventData) -> Event {
+    assert_eq!(data.event_type(), event_type);
+    event_in_window(
+        (app, bundle_id),
+        seconds,
+        data,
+        Some(Window {
+            title: Some("Window".to_owned()),
+            id: Some(1),
+        }),
+    )
+}
+
+fn event_in_window(
+    (app, bundle_id): (&str, &str),
+    seconds: i64,
+    data: EventData,
+    window: Option<Window>,
+) -> Event {
     normalize(
         RawEvent {
             observed_at: None,
             source: "macos.workspace".to_owned(),
-            event_type: event_type.to_owned(),
+            event_type: data.event_type().to_owned(),
             app: App {
                 name: app.to_owned(),
                 bundle_id: Some(bundle_id.to_owned()),
                 pid: Some(1),
             },
-            window: Some(Window {
-                title: Some("Window".to_owned()),
-                id: Some(1),
-            }),
+            window,
             element: None,
             data,
             capture_context: Default::default(),

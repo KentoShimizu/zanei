@@ -89,7 +89,11 @@ fn requires_window(data: &EventData) -> bool {
         | EventData::ClipboardPaste(_)
         | EventData::ContentSnapshot(_) => true,
         EventData::ClipboardCopy(data) => data.origin == ClipboardOrigin::CopyShortcut,
-        EventData::AppActivate(_) | EventData::AppLaunch(_) | EventData::AppTerminate(_) => false,
+        EventData::AppActivate(_)
+        | EventData::AppLaunch(_)
+        | EventData::AppTerminate(_)
+        | EventData::AudioInputStart(_)
+        | EventData::AudioInputStop(_) => false,
     }
 }
 
