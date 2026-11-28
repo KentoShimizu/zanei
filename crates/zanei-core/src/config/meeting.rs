@@ -88,9 +88,8 @@ mod tests {
     use super::super::{CaptureSource, Config, ConfigError};
 
     #[test]
-    fn transcription_is_off_by_default_and_lists_the_default_calls() {
+    fn lists_the_default_calls() {
         let config = Config::default();
-        assert!(!config.capture.sources.contains(&CaptureSource::Transcript));
         assert!(
             config
                 .meeting

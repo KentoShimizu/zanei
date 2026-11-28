@@ -9,6 +9,8 @@ use zanei_macos::permission::PermissionChecker;
 use super::DoctorReport;
 use crate::error::CliError;
 
+mod call_transcription;
+
 const CODESIGN: &str = "/usr/bin/codesign";
 const OPEN: &str = "/usr/bin/open";
 
@@ -87,6 +89,8 @@ pub(super) fn render_human(
             "screen_recording {status:<15} optional; OCR fallback {fallback}\n"
         ));
     }
+    let meeting = report.meeting_availability.as_ref();
+    output.push_str(&call_transcription::rows(meeting));
     if report.reported_by_recorder {
         output.push_str("\nPermission status as reported by the running recorder.\n");
     } else {
@@ -123,6 +127,8 @@ pub(super) fn render_human(
             "\nScreen Recording (optional): macOS asks for it only once. To turn the OCR fallback on, run `zanei doctor --fix` to open its pane with the path on your clipboard, switch the row ON or add it with `+`, then run `zanei stop && zanei start`.\n",
         );
     }
+
+    output.extend(call_transcription::guidance(meeting));
 
     let has_non_automation_missing = has_manual_permission_missing(&report.missing_permissions);
     let has_automation_missing = report

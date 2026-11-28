@@ -1,6 +1,7 @@
 use serde::Serialize;
 use zanei_collector::Capability;
 use zanei_core::CapabilityState;
+use zanei_core::meeting::MeetingAvailability;
 use zanei_core::store::LockedReason;
 use zanei_macos::permission::{MacOsCapabilityDetail, capability_detail};
 
@@ -17,6 +18,9 @@ pub(super) struct DoctorReport {
     /// Whether content snapshots are on, so the optional Screen Recording state matters.
     #[serde(skip)]
     pub(super) content_snapshot: bool,
+    /// Call transcription as the recorder reports it. Its permissions are optional.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) meeting_availability: Option<MeetingAvailability>,
     pub(super) store_key: StoreKeyReport,
     pub(super) health: HealthReport,
 }

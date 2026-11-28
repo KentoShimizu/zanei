@@ -24,7 +24,7 @@ Zanei records what you do on your computer. That data is sensitive, so the defau
 | The fact of typing, scrolling, and clipboard use | URLs, tab info, and text bodies from Chrome Incognito windows |
 | Chrome URLs and tab titles (normal windows only) | Events attributable to excluded apps (password managers by default) |
 | Which app used the microphone, and when (the sound is not recorded) | Text shown in app windows (`content.snapshot`) |
-|  | Audio, microphone device names, or input levels |
+| The text of a call, only for a call you accept to transcribe | Audio, microphone device names, or input levels |
 
 ## Typed content is opt-in
 
@@ -93,6 +93,18 @@ zanei stop && zanei start
 The store stays encrypted and normal retention applies. Files written by `zanei export` are not encrypted and include snapshot text unless you exclude it with `--types`; protect them like any other sensitive file. If you share your screen and the visible text should not be recorded, run `zanei pause` first. On an employer-managed Mac, follow your organization's rules for other people's messages and documents.
 
 The recorder stops creating snapshots after 128 MiB of snapshot text in a day, counting the line layout of snapshots read from the screen. The count is kept in memory and starts over when the recorder restarts. With the default 48-hour retention and a recorder that keeps running, this bounds snapshot text to about 256 MiB before database overhead. Identical snapshots are not stored twice, so normal use is much lower.
+
+## Call transcription
+
+Zanei can turn a call into text on this Mac. It works on macOS 26 or later on Apple silicon, with the optional [microphone and System Audio Recording](/guides/permissions#microphone-and-system-audio-recording) permissions. It is on by default (`transcript` in `capture.sources`). On other Macs it does nothing.
+
+- When an app on `meeting.call_apps`, or Chrome or Safari showing a site on `meeting.call_sites`, uses the microphone for 5 seconds, Zanei asks whether to transcribe that call. Nothing is transcribed until you accept. Zanei asks again for every call.
+- After you accept, Zanei turns your voice and the other people's voices into text on this Mac. The sound stays in memory. It is never written to disk or sent anywhere.
+- Only the text is stored, as `transcript.*` events. Filters, pause, retention, and encryption apply as to other events. An excluded app or site is never asked about.
+- In some call apps, what you say while muted is transcribed too.
+- The other people see nothing on their screens. Telling them is your responsibility, and some places require everyone's consent.
+
+To stop offering calls from one app or site, remove it from `meeting.call_apps` or `meeting.call_sites` (see the [configuration](/reference/config#meeting)). To turn transcription off, remove `transcript` from `capture.sources` and run `zanei stop && zanei start`.
 
 ## Automatic exclusions
 

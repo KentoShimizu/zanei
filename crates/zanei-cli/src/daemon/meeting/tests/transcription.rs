@@ -287,6 +287,45 @@ fn without_a_host_the_helper_asks_and_a_decline_records_nothing() {
 }
 
 #[test]
+fn only_a_recorder_without_a_host_runs_its_sessions_standalone() {
+    let config = Config::from_toml("[capture]\nsources = [\"transcript\"]").expect("config");
+    // Standalone, the session that asks is declined and `record` starts a second one.
+    for (host, sessions) in [
+        (false, "session --standalone\n".repeat(2)),
+        (true, "session\n".to_owned()),
+    ] {
+        let mut harness = Harness::with(&config, Some(READY), host);
+        harness.write(
+            "consent",
+            "{\"type\":\"consent\",\"decision\":\"declined\"}\n",
+        );
+        harness.at(0, [start(ZOOM, None)]);
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let offered = |harness: &Harness| {
+            let phase = &harness.meeting.calls.values().next().expect("call").phase;
+            matches!(phase, Phase::NotRecording)
+                || host && matches!(phase, Phase::AwaitingConsent { .. })
+        };
+        harness.at(5, []);
+        while !offered(&harness) {
+            assert!(Instant::now() < deadline, "no decision");
+            harness.at(5, []);
+        }
+        let call_id = harness.call_of(ZOOM);
+        harness
+            .meeting
+            .handle(MeetingRequest::Record(call_id), harness.now(5));
+        let logged =
+            || fs::read_to_string(harness.directory.path().join("sessions")).unwrap_or_default();
+        while logged().len() < sessions.len() {
+            assert!(Instant::now() < deadline, "{host}: {}", logged());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(logged(), sessions, "host: {host}");
+    }
+}
+
+#[test]
 fn prepare_rereads_the_status_the_helper_leaves() {
     let mut harness = Harness::new(Some(super::NO_MICROPHONE));
     harness
@@ -328,4 +367,24 @@ fn a_prepare_still_running_is_killed_when_the_recorder_exits() {
         !alive.expect("kill -0").success(),
         "prepare (pid {pid}) is left running"
     );
+}
+
+#[test]
+fn a_start_asks_only_for_what_a_mac_that_can_transcribe_is_missing() {
+    let old_os = r#"{"locale":"ja-JP","os_supported":false,"transcriber_available":false,"locale_status":"unsupported","microphone":"not_determined","audio_capture":"not_determined"}"#;
+    for (status, asks) in [
+        (Some(super::NO_MICROPHONE), true),
+        (Some(READY), false),
+        (Some(old_os), false),
+        (None, false),
+    ] {
+        let mut harness = Harness::new(status);
+        harness.write("on_prepare", "touch prepared");
+        harness.meeting.prepare_missing();
+        if let Some(child) = harness.meeting.preparing.as_mut() {
+            child.wait().expect("prepare exits");
+        }
+        let prepared = harness.directory.path().join("prepared").exists();
+        assert_eq!(prepared, asks, "{status:?}");
+    }
 }

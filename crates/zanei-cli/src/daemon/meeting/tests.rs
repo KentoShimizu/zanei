@@ -43,7 +43,8 @@ const SEGMENT: &str =
 const HELPER: &str = r#"case "$1" in
 status) cat status ;;
 prepare) . ./on_prepare ;;
-session) while read -r line; do
+session) echo "$*" >> sessions
+  while read -r line; do
   echo "$line" >> commands
   case "$line" in
     *'"type":"ask"'*) cat consent ;;
@@ -56,7 +57,8 @@ esac
 
 /// A recorder started with `--host-events` (or without, `host: false`), with a helper next to it
 /// that reports `status` (none: no helper), driven by call signals and a clock in seconds. The
-/// helper's session answers `ask` with the file `consent`, and runs `on_start` and `on_stop`.
+/// helper's session logs its arguments to `sessions`, answers `ask` with the file `consent`, and
+/// runs `on_start` and `on_stop`.
 struct Harness {
     meeting: Meeting,
     signals: mpsc::Sender<RawEvent>,

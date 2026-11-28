@@ -30,7 +30,7 @@ zanei config set capture.content_snapshot true
 
 ```toml config.toml
 [capture]
-sources = ["app", "window", "ui", "input", "browser", "audio_input"]
+sources = ["app", "window", "ui", "input", "browser", "audio_input", "transcript"]
 text_content = false            # 入力内容の記録。有効にしたときだけ記録する
 content_snapshot = false        # 前面のウィンドウに表示されたテキストを記録するか
 
@@ -59,7 +59,7 @@ include_only_websites = []
 batch_interval_s = 5
 retention_hours = 48            # 既定では 48 時間で消える
 
-[meeting]                       # 文字起こしを持ちかけてよい通話（sources に "transcript" が要る）
+[meeting]                       # 文字起こしを持ちかけてよい通話
 call_apps = ["us.zoom.xos", "com.microsoft.teams2", "com.tinyspeck.slackmacgap", "Cisco-Systems.Spark"]
 call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]
 # locale = "ja-JP"              # 省くと、macOS の優先する言語のうち対応している最初のもの
@@ -93,7 +93,7 @@ call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | 記録するイベントの種類。`browser` がなくても、対象の content snapshot を記録するとき、または `text_content` と `ui` か `input` を有効にしたときは、ブラウザのオートメーションの権限が要る。`window` だけなら要らない（[権限](/ja/guides/permissions)）。`audio_input` は、どのアプリが音声入力を使い始め、やめたか（`audio_input.start` / `audio_input.stop`、macOS 14 以降）を記録する。音は記録せず、権限も要らない。`transcript` は `transcript.*` を記録する。既定には入らない。入れると通話の文字起こしがオンになり、通話ごとに利用者に確認する |
+| `sources` | `["app", "window", "ui", "input", "browser", "audio_input", "transcript"]` | 記録するイベントの種類。`browser` がなくても、対象の content snapshot を記録するとき、または `text_content` と `ui` か `input` を有効にしたときは、ブラウザのオートメーションの権限が要る。`window` だけなら要らない（[権限](/ja/guides/permissions)）。`audio_input` は、どのアプリが音声入力を使い始め、やめたか（`audio_input.start` / `audio_input.stop`、macOS 14 以降）を記録する。音は記録せず、権限も要らない。`transcript` は `transcript.*` を記録し、通話の文字起こしをオンにする。動くのは macOS 26 以降の Apple silicon で、マイクとシステムオーディオ録音の許可が要る。文字にするのは、通話ごとに確認して許可した通話だけ。ほかの Mac では何もせず、許可も求めない |
 | `text_content` | `false` | 入力した内容（`ui.value`、`input.key`、クリップボードの中身）を記録するか。[プライバシーモデル](/ja/guides/privacy)を参照 |
 | `content_snapshot` | `false` | 前面のウィンドウに表示されたテキストを `content.snapshot` として記録するか。アクセシビリティから読み、画面収録が許可されていれば文字認識（OCR）でも読む（[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)）。`sources` とも `text_content` とも別に決まる。`sources` に `window` がなくても、有効にすればアクセシビリティの権限が要り、snapshot を記録する。変えたら再起動が必要 |
 
@@ -194,7 +194,7 @@ allowed_apps = ["Notes", "Google Chrome"]
 
 ## `[meeting]`
 
-通話の文字起こしは、`capture.sources` に `transcript` があるときだけオンです。この一覧で、レコーダーが文字起こしを持ちかける通話が決まります。`call_apps` の通話アプリか、`call_sites` のホストを開いた Chrome か Safari が、マイクを使ったときです。一覧から外せば、その通話は持ちかけません。`[filter]` の除外が先に効くので、除外したアプリやサイトの通話も持ちかけません。
+通話の文字起こしは、`capture.sources` に `transcript` があるときにオンです。既定で入っています。この一覧で、レコーダーが文字起こしを持ちかける通話が決まります。`call_apps` の通話アプリか、`call_sites` のホストを開いた Chrome か Safari が、マイクを使ったときです。一覧から外せば、その通話は持ちかけません。`[filter]` の除外が先に効くので、除外したアプリやサイトの通話も持ちかけません。
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |

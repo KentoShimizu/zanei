@@ -71,7 +71,7 @@ impl Meeting {
         };
         let session = match self.session.take_if(|(owner, _)| *owner == *key) {
             Some((_, session)) => Ok(session),
-            None => Session::spawn(helper),
+            None => Session::spawn(helper, self.host.is_none()),
         };
         match session.and_then(|session| session.sent(&start)) {
             Ok(session) => {

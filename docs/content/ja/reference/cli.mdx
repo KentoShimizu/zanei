@@ -91,7 +91,7 @@ description: zanei のコマンド、フラグ、共通の決まり、終了コ�
 
 ## `doctor`
 
-レコーダーの状態と、TCC 権限（アクセシビリティ、入力監視、オートメーション）が付いているかを調べます。どの権限が必要かは、設定している記録の種類と内容の記録の設定で決まります。content snapshot が有効な間は、文字認識のフォールバックが使う画面収録の権限（任意）も表示します。
+レコーダーの状態と、TCC 権限（アクセシビリティ、入力監視、オートメーション）が付いているかを調べます。どの権限が必要かは、設定している記録の種類と内容の記録の設定で決まります。content snapshot が有効な間は、文字認識のフォールバックが使う画面収録の権限（任意）も表示します。通話を文字起こしできる Mac では、マイクとシステムオーディオ録音の権限（任意）も表示します。
 
 ```bash
 zanei doctor            # 人が読む形。足りない権限があれば、付け方とシステム設定のパネルを案内
@@ -108,7 +108,7 @@ zanei doctor --json     # エージェント向けの機械が読む形
 
 content snapshot が有効で、レコーダーが画面収録を未許可と報告しているときは、`--fix` は画面収録のパネルも開きます。必要な権限のパネルがあればその後に開き、なければ画面収録のパネルだけを開きます。このとき、入力監視と同じく `Zanei.app` のパスをコピーして Finder に表示します。
 
-- 必要な権限が 1 つでも足りなければ**終了コード 3** です。画面収録は任意の権限なので、終了コード 3 の原因になりません。
+- 必要な権限が 1 つでも足りなければ**終了コード 3** です。画面収録、マイク、システムオーディオ録音は任意の権限なので、終了コード 3 の原因になりません。
 - 入力監視（`input_monitoring`）が必要になるのは、`input.*` か `ui.click` を記録する設定のときです。
   `input` と `ui` のどちらも選んでいなければ、入力監視がなくても `ok` です。
 
@@ -118,7 +118,7 @@ content snapshot が有効で、レコーダーが画面収録を未許可と報
 {
   "ok": false,
   "reported_by_recorder": true,
-  "capture_sources": ["app", "window", "ui", "input", "browser", "audio_input"],
+  "capture_sources": ["app", "window", "ui", "input", "browser", "audio_input", "transcript"],
   "capabilities": {
     "read_accessibility_tree": {
       "state": "available", "required": true,
@@ -158,6 +158,8 @@ content snapshot が有効で、レコーダーが画面収録を未許可と報
 結果がレコーダーの新しい生存報告（[`status`](#status) の `heartbeat_freshness` が `fresh`）から来ていれば、`reported_by_recorder` は `true` です。生存報告がなければ、`doctor` は自分のプロセスで権限を調べて `false` にします。人向けの出力には、レコーダー自身の権限を見るには起動が必要だと書き添えます。
 
 `capture_screen` は、content snapshot の文字認識フォールバックが使う画面収録の権限です。報告するのはレコーダーだけで、`capture.content_snapshot` が有効なときに限ります。macOS 14 より前では `unavailable` です。いつも `required: false` で、`ok` にも終了コードにも影響しません。`doctor` が自分で調べると、レコーダーの代わりにターミナルの権限を見てしまいます。そのため、レコーダーが報告していないとき（新しい生存報告がないときを含む）はこの項目を出さず、人向けの出力ではフォールバックの状態を「不明」と表示します。人向けの出力は画面収録を任意の権限として示し、`OCR fallback off: Screen Recording not granted` や `OCR fallback unavailable: requires macOS 14` のようにフォールバックの状態を書きます。
+
+`meeting_availability` は、レコーダーが報告した通話の文字起こしの状態です。値は [`status --json`](#status) の `meeting.availability` と同じです。レコーダーが報告していなければ出しません。通話を文字起こしできる Mac では、人向けの出力に `microphone` と `system_audio` の行が入ります。それぞれ `granted` か `not_granted` で、任意の権限と示します。どちらかが足りないときは、許可のしかたを書きます。Zanei が動いている間に [`zanei meeting prepare`](#meeting) を実行します。確認が出なければ、システム設定の「マイク」か、「画面とシステムオーディオ録音」の「システムオーディオ録音のみ」で Zanei をオンにします。許可がなくても記録は動きます。使えないのは文字起こしだけです。
 
 `store_key` はストアの暗号鍵の状態です。`detail` は補足があるときだけ入ります。
 
@@ -246,7 +248,7 @@ zanei start --paused     # 記録を止めた状態で起動し、`zanei resume`
 
 ### 権限の確認
 
-レコーダーは起動のときに、必要なのに許可されていないアクセシビリティと入力監視を 1 回だけ求めます。content snapshot が有効なら、続けて画面収録（任意）を、許可されていなければ 1 回だけ求めます。画面収録は終了コードに影響しません（[権限ガイド](/ja/guides/permissions#画面収録)）。オートメーションは、Chrome に初めて Apple Event を送るときまで求めません。`--foreground` でも、手前のプロセスで同じように権限を求めます。
+レコーダーは起動のときに、必要なのに許可されていないアクセシビリティと入力監視を 1 回だけ求めます。content snapshot が有効なら、続けて画面収録（任意）を、許可されていなければ 1 回だけ求めます。画面収録は終了コードに影響しません（[権限ガイド](/ja/guides/permissions#画面収録)）。`transcript` が記録の種類にあり、`zanei-meeting` の helper が通話を文字起こしできる Mac だと報告したときは、macOS がまだ確認していないマイクとシステムオーディオ録音の許可も求め、言語のモデルを取得します。[`meeting prepare`](#meeting) と同じ動きです。この 2 つは任意の権限です。許可がなくても記録は続き、`start` は終了コード 3 で終わりません。ほかの Mac や helper がないときは、これ以上何も求めません。オートメーションは、Chrome に初めて Apple Event を送るときまで求めません。`--foreground` でも、手前のプロセスで同じように権限を求めます。
 
 バックグラウンドの `start` は、生存報告が届いたあと、レコーダーの権限の確認が終わるまで 1 秒ごとに最大 20 秒読み直します。5 秒たつと、`--quiet` がなければ stderr に `Waiting for the recorder's permission check...` を 1 回だけ出します。
 
@@ -392,7 +394,7 @@ zanei status --json
   "store_write_state": "healthy",
   "degraded": {},
   "store": { "path": "~/.local/state/zanei/store.sqlite", "size_bytes": 5242880, "retention_hours": 48, "oldest_event_ts": "2026-08-14T09:00:00.000Z", "encryption": "sqlcipher" },
-  "capture": { "sources": ["app", "window", "ui", "input", "browser", "audio_input"], "text_content": false, "content_snapshot": false, "ocr": null },
+  "capture": { "sources": ["app", "window", "ui", "input", "browser", "audio_input", "transcript"], "text_content": false, "content_snapshot": false, "ocr": null },
   "meeting": null,
   "permissions_ok": true
 }
@@ -488,7 +490,7 @@ zanei meeting prepare            # マイクとシステムオーディオの権
 
 `CALL_ID` は recorder が [`status --json`](#status)（`meeting.state`）と `transcript.*` event で示す `call_id` で、`call_` に ULID が続きます。それ以外は使用法エラー（code 2）です。コマンドは recorder への要求を積むだけで、recorder は 1 秒ほどで読みます。積んだ時点で code 0 で終わり、結果は待ちません。結果は `status` に出ます。`record` が通るのは、通話が続いていて文字起こしをしていないときだけです。`pause` と同じく recorder が動いている必要があり、ないときは何も積まずに **code 4** で終わります。
 
-[`--host-events`](#host-への出来事) なしでは、`zanei-meeting` の helper が自分のウィンドウで確認を出します。`prepare` は権限の確認を 1 回出して言語のモデルを取得し、そのあと `status` に新しい availability が出ます。recorder が終わるとき（signal、`zanei stop`、親が stdin を閉じたとき）、文字起こしは helper の最後の文を受け取ってから理由 `shutdown` の `transcript.stop` で終わります。recorder が閉じられなかったものは、次の起動で理由 `interrupted` で閉じます。
+[`--host-events`](#host-への出来事) なしでは、`zanei-meeting` の helper が自分のウィンドウで確認を出します。`prepare` は macOS がまだ確認していない権限の確認を出して言語のモデルを取得し、そのあと `status` に新しい availability が出ます。レコーダーは起動のたびに同じことをするので、`prepare` が要るのは、動いている間にもう一度確認を出したいときだけです。recorder が終わるとき（signal、`zanei stop`、親が stdin を閉じたとき）、文字起こしは helper の最後の文を受け取ってから理由 `shutdown` の `transcript.stop` で終わります。recorder が閉じられなかったものは、次の起動で理由 `interrupted` で閉じます。
 
 ## `record`
 
