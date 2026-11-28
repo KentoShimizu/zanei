@@ -16,11 +16,12 @@ use time::{Duration, OffsetDateTime};
 use zanei_core::config::DEFAULT_RETENTION_HOURS;
 use zanei_core::normalize::{format_timestamp, normalize};
 use zanei_core::schema::{
-    App, BrowserMode, BrowserNavigateData, BrowserTransition, ClickButton, ClipboardCopyData,
-    ClipboardOrigin, ClipboardPasteData, ContentKind, ContentSnapshotData, ContentSnapshotTrigger,
-    Element, EmptyData, Event, EventData, FieldKind, InputKeyData, InputKeyKind, InputScrollData,
-    KNOWN_EVENT_TYPES, RawEvent, ScrollDirection, UiClickData, UiFocusData, UiValueData, Window,
-    WindowTitleData,
+    App, BrowserMode, BrowserNavigateData, BrowserTransition, CallId, ClickButton,
+    ClipboardCopyData, ClipboardOrigin, ClipboardPasteData, ContentKind, ContentSnapshotData,
+    ContentSnapshotTrigger, Element, EmptyData, Event, EventData, FieldKind, InputKeyData,
+    InputKeyKind, InputScrollData, KNOWN_EVENT_TYPES, RawEvent, ScrollDirection,
+    TranscriptSegmentData, TranscriptSide, TranscriptStartData, TranscriptStopData,
+    TranscriptStopReason, UiClickData, UiFocusData, UiValueData, Window, WindowTitleData,
 };
 use zanei_core::store::{DaemonMode, DaemonState, StoreKey, StoreReader, StoreWriter};
 use zanei_core::{Capability, CapabilityState, DaemonCapabilities};
@@ -366,11 +367,43 @@ fn event_payloads() -> Vec<(&'static str, EventData)> {
             "audio_input.stop",
             EventData::AudioInputStop(EmptyData::default()),
         ),
+        (
+            "transcript.start",
+            EventData::TranscriptStart(TranscriptStartData {
+                call_id: fixture_call_id(),
+                locale: "ja-JP".to_owned(),
+                site: None,
+            }),
+        ),
+        (
+            "transcript.segment",
+            EventData::TranscriptSegment(TranscriptSegmentData {
+                call_id: fixture_call_id(),
+                side: TranscriptSide::Others,
+                text: Some("Fixture speech".to_owned()),
+                duration_ms: 1_000,
+            }),
+        ),
+        (
+            "transcript.stop",
+            EventData::TranscriptStop(TranscriptStopData {
+                call_id: fixture_call_id(),
+                reason: TranscriptStopReason::CallEnded,
+            }),
+        ),
     ]
 }
 
+fn fixture_call_id() -> CallId {
+    CallId::parse("call_01JD0000000000000000000000").expect("fixture call id")
+}
+
 fn raw_event(event_type: &str, data: EventData) -> RawEvent {
-    let has_window = !event_type.starts_with("app.") && event_type != "audio_input.stop";
+    let has_window = !event_type.starts_with("app.")
+        && !matches!(
+            event_type,
+            "audio_input.stop" | "transcript.segment" | "transcript.stop"
+        );
     let has_element = event_type.starts_with("ui.");
     let source = if event_type.starts_with("app.") {
         "macos.workspace"
@@ -383,6 +416,8 @@ fn raw_event(event_type: &str, data: EventData) -> RawEvent {
         "macos.applescript"
     } else if event_type.starts_with("audio_input.") {
         "macos.coreaudio"
+    } else if event_type.starts_with("transcript.") {
+        "macos.speech"
     } else {
         "macos.eventtap"
     };

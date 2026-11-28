@@ -2,6 +2,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use super::content_snapshot::ContentSnapshotData;
+use super::transcript::{TranscriptSegmentData, TranscriptStartData, TranscriptStopData};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -238,6 +239,9 @@ pub enum EventData {
     ContentSnapshot(ContentSnapshotData),
     AudioInputStart(EmptyData),
     AudioInputStop(EmptyData),
+    TranscriptStart(TranscriptStartData),
+    TranscriptSegment(TranscriptSegmentData),
+    TranscriptStop(TranscriptStopData),
 }
 
 impl EventData {
@@ -265,6 +269,9 @@ impl EventData {
             "content.snapshot" => from_value(value, Self::ContentSnapshot),
             "audio_input.start" => from_value(value, Self::AudioInputStart),
             "audio_input.stop" => from_value(value, Self::AudioInputStop),
+            "transcript.start" => from_value(value, Self::TranscriptStart),
+            "transcript.segment" => from_value(value, Self::TranscriptSegment),
+            "transcript.stop" => from_value(value, Self::TranscriptStop),
             _ => Err(<serde_json::Error as serde::de::Error>::custom(format!(
                 "unknown event type: {event_type}"
             ))),
@@ -289,6 +296,9 @@ impl EventData {
             Self::ContentSnapshot(_) => "content.snapshot",
             Self::AudioInputStart(_) => "audio_input.start",
             Self::AudioInputStop(_) => "audio_input.stop",
+            Self::TranscriptStart(_) => "transcript.start",
+            Self::TranscriptSegment(_) => "transcript.segment",
+            Self::TranscriptStop(_) => "transcript.stop",
         }
     }
 
@@ -319,6 +329,9 @@ impl Serialize for EventData {
             Self::ClipboardCopy(value) => value.serialize(serializer),
             Self::ClipboardPaste(value) => value.serialize(serializer),
             Self::ContentSnapshot(value) => value.serialize(serializer),
+            Self::TranscriptStart(value) => value.serialize(serializer),
+            Self::TranscriptSegment(value) => value.serialize(serializer),
+            Self::TranscriptStop(value) => value.serialize(serializer),
         }
     }
 }

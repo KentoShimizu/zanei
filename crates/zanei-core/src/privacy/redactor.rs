@@ -61,6 +61,7 @@ fn redact_payload(data: &mut EventData, rule: RedactorKind) -> bool {
         EventData::InputKey(value) => redact_optional(&mut value.text, rule),
         EventData::ClipboardCopy(value) => redact_optional(&mut value.text, rule),
         EventData::ClipboardPaste(value) => redact_optional(&mut value.text, rule),
+        EventData::TranscriptSegment(value) => redact_optional(&mut value.text, rule),
         EventData::ContentSnapshot(value) => {
             let text_changed = redact_optional(&mut value.text, rule);
             let lines_changed = value
@@ -81,7 +82,9 @@ fn redact_payload(data: &mut EventData, rule: RedactorKind) -> bool {
         | EventData::UiClick(_)
         | EventData::InputScroll(_)
         | EventData::AudioInputStart(_)
-        | EventData::AudioInputStop(_) => false,
+        | EventData::AudioInputStop(_)
+        | EventData::TranscriptStart(_)
+        | EventData::TranscriptStop(_) => false,
     }
 }
 

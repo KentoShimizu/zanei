@@ -93,7 +93,10 @@ fn requires_window(data: &EventData) -> bool {
         | EventData::AppLaunch(_)
         | EventData::AppTerminate(_)
         | EventData::AudioInputStart(_)
-        | EventData::AudioInputStop(_) => false,
+        | EventData::AudioInputStop(_)
+        | EventData::TranscriptStart(_)
+        | EventData::TranscriptSegment(_)
+        | EventData::TranscriptStop(_) => false,
     }
 }
 

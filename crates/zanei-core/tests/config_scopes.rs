@@ -10,7 +10,7 @@ use zanei_core::config::{
 static NEXT_TEST_ID: AtomicU64 = AtomicU64::new(0);
 
 #[test]
-fn defaults_and_serialized_shape_cover_all_eighteen_options() {
+fn defaults_and_serialized_shape_cover_all_twenty_written_options() {
     let config = Config::default();
     assert!(!config.capture.text_content);
     assert!(!config.capture.content_snapshot);
@@ -20,7 +20,8 @@ fn defaults_and_serialized_shape_cover_all_eighteen_options() {
 
     let encoded = toml::to_string_pretty(&config).expect("serialize defaults");
     let value: toml::Value = toml::from_str(&encoded).expect("parse serialized defaults");
-    assert_eq!(leaf_count(&value), 18, "{encoded}");
+    // meeting.locale has no default value and is written only when set.
+    assert_eq!(leaf_count(&value), 20, "{encoded}");
     assert!(encoded.find("[filter]").unwrap() < encoded.find("[filter.text_content]").unwrap());
     assert!(
         encoded.find("[filter.text_content]").unwrap()

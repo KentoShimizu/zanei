@@ -1,14 +1,15 @@
 use serde_json::{Value, json};
 use time::OffsetDateTime;
-use zanei_core::config::{FilterConfig, RedactorKind};
-use zanei_core::normalize::{CONTENT_SNAPSHOT_SAFETY_MAX_BYTES, normalize};
+use zanei_core::config::{FilterConfig, RedactorKind, ScopedFilterConfig};
+use zanei_core::normalize::{CONTENT_SNAPSHOT_SAFETY_MAX_BYTES, TEXT_FIELD_MAX_BYTES, normalize};
 use zanei_core::privacy::PrivacyFilter;
 use zanei_core::schema::{
-    App, ContentSnapshotCutoff, ContentSnapshotData, ContentSnapshotLine, ContentSnapshotTrigger,
-    Event, EventData, KNOWN_EVENT_TYPES, RECOGNIZED_TEXT_SOURCE, RawEvent, RgbColor, Window,
-    WindowFraction,
+    App, CallId, ContentSnapshotCutoff, ContentSnapshotData, ContentSnapshotLine,
+    ContentSnapshotTrigger, Event, EventData, KNOWN_EVENT_TYPES, RECOGNIZED_TEXT_SOURCE, RawEvent,
+    RgbColor, TranscriptSegmentData, TranscriptSide, Window, WindowFraction,
 };
 
+const CALL_ID: &str = "call_01JD0000000000000000000000";
 const EVENT_SCHEMA: &str = include_str!("../../../docs/public/schema/event.schema.json");
 
 #[test]
@@ -91,6 +92,20 @@ fn schema_and_rust_accept_the_same_boundary_corpus() {
     audio_input_start_element["element"] = element();
     let mut audio_input_stop_window = envelope("audio_input.stop", json!({}));
     audio_input_stop_window["window"] = window();
+    let segment = json!({ "call_id": CALL_ID, "side": "self", "text": null, "duration_ms": 0 });
+    let mut segment_with_window = envelope("transcript.segment", segment.clone());
+    segment_with_window["window"] = window();
+    let mut segment_with_v1 = envelope("transcript.segment", segment.clone());
+    segment_with_v1["v"] = json!(1);
+    let mut lowercase_call_id = envelope("transcript.stop", json!({ "reason": "call_ended" }));
+    lowercase_call_id["data"]["call_id"] = json!(CALL_ID.to_lowercase());
+    let mut overflowing_call_id = lowercase_call_id.clone();
+    overflowing_call_id["data"]["call_id"] = json!("call_81JD0000000000000000000000");
+    let mut start_without_window = envelope(
+        "transcript.start",
+        json!({ "call_id": CALL_ID, "locale": "en-US", "site": null }),
+    );
+    start_without_window["window"] = Value::Null;
 
     let mut app_activate_without_window = envelope("app.activate", json!({}));
     app_activate_without_window["window"] = Value::Null;
@@ -176,6 +191,18 @@ fn schema_and_rust_accept_the_same_boundary_corpus() {
             false,
         ),
         ("audio_input.stop window", audio_input_stop_window, false),
+        (
+            "transcript.segment withheld text",
+            envelope("transcript.segment", segment),
+            true,
+        ),
+        ("transcript.segment window", segment_with_window, false),
+        ("transcript.segment with v1", segment_with_v1, false),
+        (
+            "transcript.start without window",
+            start_without_window,
+            true,
+        ),
         (
             "app.activate without window",
             app_activate_without_window,
@@ -565,6 +592,74 @@ fn content_snapshot_redaction_and_independent_size_boundaries_are_preserved() {
     assert!(event.is_truncated());
 }
 
+#[test]
+fn transcript_text_is_redacted_size_limited_and_withheld_like_other_text_bodies() {
+    // Catches a new text body slipping past redaction, the size limit, or text-content filters.
+    let redacting = PrivacyFilter::new(FilterConfig {
+        redactors: vec![RedactorKind::Email],
+        ..Default::default()
+    });
+    let spoken = redacting
+        .process(normalized_segment("mail alice@example.com"))
+        .expect("segment in scope");
+    let EventData::TranscriptSegment(data) = &spoken.data else {
+        panic!("expected transcript.segment");
+    };
+    assert_eq!(data.text.as_deref(), Some("mail [REDACTED:email]"));
+    assert_eq!(spoken.redaction.rules, ["email"]);
+
+    let oversized = redacting
+        .process(normalized_segment(&"x".repeat(TEXT_FIELD_MAX_BYTES + 1)))
+        .expect("segment in scope");
+    let encoded = serde_json::to_value(&oversized).expect("serialize oversized segment");
+    assert_acceptance(&validator(), "size-limited segment", &encoded, true);
+    assert_eq!(encoded["data"]["text"], Value::Null);
+    assert_eq!(encoded["truncated"], true);
+
+    let withholding = PrivacyFilter::new(FilterConfig {
+        text_content: ScopedFilterConfig {
+            exclude_apps: vec!["us.zoom.xos".to_owned()],
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let withheld = withholding
+        .process(normalized_segment("hello"))
+        .expect("segment kept without its text");
+    let EventData::TranscriptSegment(data) = &withheld.data else {
+        panic!("expected transcript.segment");
+    };
+    assert_eq!(data.text, None);
+    assert_eq!(data.side, TranscriptSide::Others);
+}
+
+fn normalized_segment(text: &str) -> zanei_core::normalize::NormalizedEvent {
+    normalize(
+        RawEvent {
+            observed_at: None,
+            source: "macos.speech".to_owned(),
+            event_type: "transcript.segment".to_owned(),
+            app: App {
+                name: "zoom.us".to_owned(),
+                bundle_id: Some("us.zoom.xos".to_owned()),
+                pid: Some(42),
+            },
+            window: None,
+            element: None,
+            data: EventData::TranscriptSegment(TranscriptSegmentData {
+                call_id: CallId::parse(CALL_ID).expect("call id"),
+                side: TranscriptSide::Others,
+                text: Some(text.to_owned()),
+                duration_ms: 1_500,
+            }),
+            capture_context: Default::default(),
+        },
+        OffsetDateTime::UNIX_EPOCH,
+        1,
+    )
+    .expect("valid transcript segment")
+}
+
 fn normalized_snapshot(
     text: String,
     cutoff: Option<ContentSnapshotCutoff>,
@@ -783,6 +878,21 @@ fn fixtures() -> Vec<Fixture> {
             json!({ "unexpected": true }),
         ),
         fixture("audio_input.stop", json!({}), json!({ "unexpected": true })),
+        fixture(
+            "transcript.start",
+            json!({ "call_id": CALL_ID, "locale": "ja-JP", "site": "meet.google.com" }),
+            json!({ "call_id": "evt_01JD0000000000000000000000", "locale": "ja-JP", "site": null }),
+        ),
+        fixture(
+            "transcript.segment",
+            json!({ "call_id": CALL_ID, "side": "others", "text": "Hello", "duration_ms": 1200 }),
+            json!({ "call_id": CALL_ID, "side": "them", "text": "Hello", "duration_ms": 1200 }),
+        ),
+        fixture(
+            "transcript.stop",
+            json!({ "call_id": CALL_ID, "reason": "call_ended" }),
+            json!({ "call_id": CALL_ID, "reason": "hung_up" }),
+        ),
     ]
 }
 
@@ -798,7 +908,8 @@ fn envelope(event_type: &str, data: Value) -> Value {
     let mut value = json!({
         "v": match event_type {
             "content.snapshot" => 4,
-            "audio_input.start" | "audio_input.stop" => 5,
+            "audio_input.start" | "audio_input.stop" | "transcript.start" | "transcript.segment"
+            | "transcript.stop" => 5,
             _ => 1,
         },
         "id": format!("evt_{}", ulid::Ulid::new()),
@@ -833,6 +944,7 @@ fn envelope(event_type: &str, data: Value) -> Value {
             | "clipboard.paste"
             | "content.snapshot"
             | "audio_input.start"
+            | "transcript.start"
     ) {
         value["window"] = window();
     }

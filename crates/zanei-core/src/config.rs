@@ -2,6 +2,7 @@
 
 pub mod capture_policy;
 mod edit;
+mod meeting;
 mod scalar_file;
 mod time_expression;
 #[path = "config/validation.rs"]
@@ -19,6 +20,7 @@ pub use edit::{
     ConfigSetError, FilterEdit, FilterEditResult, FilterList, FilterScope, ScalarEditResult,
     apply_scalar_edit, edit_filter, save,
 };
+pub use meeting::MeetingConfig;
 pub use scalar_file::{CaptureBoolKey, capture_bool_is_explicit, save_capture_bool};
 pub use time_expression::{TimeExpressionError, parse_duration_expression, parse_time_expression};
 
@@ -45,6 +47,8 @@ pub enum CaptureSource {
     Input,
     Browser,
     AudioInput,
+    /// Call transcripts; an explicit opt-in, never a default source.
+    Transcript,
 }
 
 impl CaptureSource {
@@ -57,6 +61,7 @@ impl CaptureSource {
             Self::Input => "input",
             Self::Browser => "browser",
             Self::AudioInput => "audio_input",
+            Self::Transcript => "transcript",
         }
     }
 }
@@ -75,6 +80,7 @@ pub struct Config {
     pub capture: CaptureConfig,
     pub filter: FilterConfig,
     pub output: OutputConfig,
+    pub meeting: MeetingConfig,
 }
 
 impl Config {
@@ -265,6 +271,8 @@ pub enum ConfigError {
     DuplicateValue { field: &'static str, value: String },
     #[error("{field} contains an invalid value: {value}")]
     InvalidListValue { field: &'static str, value: String },
+    #[error("{field} has an invalid value: {value}")]
+    InvalidValue { field: &'static str, value: String },
 }
 
 #[derive(Debug)]

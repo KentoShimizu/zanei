@@ -39,6 +39,7 @@ pub(crate) fn enforce_size_limits(event: &mut Event) {
             let text = drop_oversized(&mut data.text, CONTENT_SNAPSHOT_SAFETY_MAX_BYTES);
             text | data.lines_mut().is_some_and(drop_oversized_lines)
         }
+        EventData::TranscriptSegment(data) => drop_oversized(&mut data.text, TEXT_FIELD_MAX_BYTES),
         EventData::AppActivate(_)
         | EventData::AppLaunch(_)
         | EventData::AppTerminate(_)
@@ -47,7 +48,9 @@ pub(crate) fn enforce_size_limits(event: &mut Event) {
         | EventData::UiClick(_)
         | EventData::InputScroll(_)
         | EventData::AudioInputStart(_)
-        | EventData::AudioInputStop(_) => false,
+        | EventData::AudioInputStop(_)
+        | EventData::TranscriptStart(_)
+        | EventData::TranscriptStop(_) => false,
     };
 
     if truncated {

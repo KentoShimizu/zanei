@@ -210,6 +210,7 @@ pub fn suppress_text_content(data: &mut EventData, element: &mut Option<Element>
             value.text = None;
             value.size_bytes = None;
         }
+        EventData::TranscriptSegment(value) => value.text = None,
         EventData::ContentSnapshot(_) => {}
         EventData::AppActivate(_)
         | EventData::AppLaunch(_)
@@ -221,7 +222,9 @@ pub fn suppress_text_content(data: &mut EventData, element: &mut Option<Element>
         | EventData::InputScroll(_)
         | EventData::BrowserNavigate(_)
         | EventData::AudioInputStart(_)
-        | EventData::AudioInputStop(_) => {}
+        | EventData::AudioInputStop(_)
+        | EventData::TranscriptStart(_)
+        | EventData::TranscriptStop(_) => {}
     }
 }
 

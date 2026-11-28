@@ -745,10 +745,10 @@ fn config_init_and_content_snapshot_non_tty_confirmation_preserve_bytes_until_qu
 
     let source = fs::read_to_string(&fixture.config).expect("initialized config");
     let value: toml::Value = toml::from_str(&source).expect("parse initialized config");
-    assert_eq!(leaf_count(&value), 18, "{source}");
+    assert_eq!(leaf_count(&value), 20, "{source}");
     assert_eq!(
         source.lines().filter(|line| line.starts_with("# ")).count(),
-        18
+        20
     );
     assert_eq!(
         Config::load(&fixture.config).expect("load initialized config"),

@@ -28,7 +28,7 @@ Zanei が記録するすべてのイベントは、ソースによらず OS 非�
 
 | フィールド | 説明 |
 | --- | --- |
-| `v` | この event type と payload を解釈するために必要な最小 envelope version。当初からの 13 type は `1`。現在の `content.snapshot` event は `4`、ストアから読む保持中の旧 `content.snapshot` event は `2`。以前のリリースが出力した JSON の `3` も有効。`audio_input.start` と `audio_input.stop` は `5` |
+| `v` | この event type と payload を解釈するために必要な最小 envelope version。当初からの 13 type は `1`。現在の `content.snapshot` event は `4`、ストアから読む保持中の旧 `content.snapshot` event は `2`。以前のリリースが出力した JSON の `3` も有効。`audio_input.start`・`audio_input.stop` と 3 つの `transcript.*` type は `5` |
 | `id` | ULID ベースのイベント ID。一意かつ時刻順ソート可能 |
 | `ts` | 実時刻タイムスタンプ（RFC3339、ミリ秒精度） |
 | `mono_ns` | 単調時計（ナノ秒）。実時刻が変わっても順序が保たれる |
@@ -53,7 +53,7 @@ Zanei は normalize 時に UTF-8 byte 数で上限を判定します。上限ち
 | --- | --- | --- |
 | 32 KiB（32,768 bytes） | 取得時の `content.snapshot.data.text` | 有用な可視 text を保ちながら snapshot 1 件を制限。この上限で打ち切った snapshot は `data.cutoff: "bytes"` |
 | 64 KiB（65,536 bytes） | 取得時の `content.snapshot.data.lines`（serialize した JSON で計測） | OCR による snapshot 1 件の行配置を制限。行は読み順に追加し、この上限か 32 KiB の text 上限のどちらかに達した時点で止めるため、`text` と `lines` は同じ行で終わり、`data.cutoff: "bytes"` になる |
-| 64 KiB（65,536 bytes） | `element.value`、`content.snapshot` を含むすべての `data.text`、serialize した `content.snapshot.data.lines` | field 単位の redaction・serialize・batch memory コストを制限。snapshot は取得段階で上の上限に止まるため、この type には redaction marker による増加などに備えた core の安全弁としてだけ働く |
+| 64 KiB（65,536 bytes） | `element.value`、`transcript.segment` と `content.snapshot` を含むすべての `data.text`、serialize した `content.snapshot.data.lines` | field 単位の redaction・serialize・batch memory コストを制限。snapshot は取得段階で上の上限に止まるため、この type には redaction marker による増加などに備えた core の安全弁としてだけ働く |
 | 4 KiB（4,096 bytes） | `window.title`、`element.title`、`window.title` の `data.prev_title`、`browser.navigate` の `data.url`・`data.tab_title` | URL/title は文脈 metadata であり、通常値を十分収めながら異常な OS・application payload を拒否するため |
 
 同じ上限を key event の coalesce 後と privacy redaction 後にも再検査します。文字列の連結や置換 marker により byte 数が増えるためです。URL が除去された browser event は website filter を評価できないため、filter を迂回させず event 全体を破棄します。
@@ -77,6 +77,7 @@ Zanei は normalize 時に UTF-8 byte 数で上限を判定します。上限ち
 | `clipboard.copy` / `clipboard.paste` | `macos.eventtap` | クリップボード操作。内容は opt-in | アクセシビリティ + 入力監視 |
 | `content.snapshot` | `macos.ax`・`macos.ocr` | 前面ウィンドウの可視範囲に表示された text。Accessibility から読み、Accessibility から読める text が少なすぎる場合は端末上の文字認識で読む。既定では記録せず、設定で有効化 | アクセシビリティ（`macos.ocr` には画面収録も） |
 | `audio_input.start` / `audio_input.stop` | `macos.coreaudio` | アプリがマイクなどの音声入力を使い始めた / やめた。記録するのは事実とアプリ、使い始めたときのウィンドウだけで、音は記録しない | 不要 |
+| `transcript.start` / `transcript.segment` / `transcript.stop` | `macos.speech` | 利用者が許可した通話を Mac の中で文字にしたもの。始まり、自分（`self`）か相手（`others`）の確定した発言ごと、終わりを記録する。音は保存しない。別の opt-in（`capture.sources` の `transcript`）、macOS 26 以降の Apple silicon で、通話ごとに利用者が許可する | マイク＋システムオーディオの収録 |
 
 `--types` フィルタでは、`browser.*`・`ui.*`・`content.*` のように末尾ワイルドカードでファミリー全体を選べます。
 
@@ -103,6 +104,11 @@ Zanei は normalize 時に UTF-8 byte 数で上限を判定します。上限ち
 | `content.snapshot` | ✓ | — | 現在の v4：`text`（core size rule 適用後は string または null）、`chars`（collector 上限適用後・redaction 前の文字数）、`cutoff`（打ち切り時は `time` / `nodes` / `bytes` / `stopped`、完了時は null）、`trigger`（`settle` / `refresh` / `focus_out`。`settle` はウィンドウ内のクリック・スクロール・キー入力が途切れた後にも使われます）、`source` が `macos.ocr` のときだけ `lines`（下記参照）。以前のリリースが v3 として保存した snapshot は、source `macos.ax`・同一の payload の v4 として読み出す。保持中の旧 v2 event は代わりに `complete` を持ち、打ち切り理由は識別できず、source は常に `macos.ax` |
 | `audio_input.start` | ✓ / — | — | 空。window は、音声入力を使い始めたときのそのアプリのウィンドウ（取得できた場合） |
 | `audio_input.stop` | — | — | 空 |
+| `transcript.start` | ✓ / — | — | `call_id`、`locale`（`ja-JP` など）、`site`（ブラウザの通話なら会議サイトの host、それ以外は null。URL は持たない）。window は通話のウィンドウ（取得できた場合） |
+| `transcript.segment` | — | — | `call_id`、`side`（`self` か `others`。相手が何人でも 1 つの側）、`text`（redaction 後。text-content のフィルターがそのアプリやサイトの本文を外すとき、またはサイズ上限を超えたときは null）、`duration_ms`。`ts` は話し始めの時刻 |
+| `transcript.stop` | — | — | `call_id`、`reason`: `user_stopped`・`call_ended`・`paused`・`excluded`・`permission_lost`・`capture_failed`・`transcriber_failed`・`shutdown`・`interrupted`（recorder が止めずに終わり、次の起動でその通話を閉じた） |
+
+1 つの通話の transcript event はどれも同じ `call_id`（`call_` に ULID が続く）を持ちます。1 つの通話に `transcript.start` は 1 つ、`transcript.stop` は高々 1 つで、segment はその間だけです。timeline は segment を並べず、セッションごとに通話 1 件の activity として数えます。本文は `query --types transcript.*` で読みます。
 
 `field_kind` はフォーカス中の入力フィールドの種別です：`text` / `search` / `url` / `email` / `number` / `other`、テキスト系要素にフォーカスがなければ null。`password` という値は存在しません。Accessibility が既知の非 secure 入力欄を確認できなければ、`input.key.text` とペースト本文は null です。
 
@@ -199,7 +205,7 @@ opt-in なのは「内容」（打った・コピーした文字列）だけで�
 
 ## スキーマのバージョニング
 
-envelope version は出力全体ではなく event type と payload ごとに決まります。当初からの 13 type は `v: 1`、現在の `content.snapshot` event は `v: 4`、`audio_input.start` と `audio_input.stop` は `v: 5` が必要です。ストアは row ごとの version を持たず、保存された snapshot の形から読み方が決まります。`query`・`export`・MCP `query_events` は、保持中の v2 snapshot を打ち切り理由を捏造せず `complete` field を持つ `v: 2` のまま返し、以前のリリースが v3 として保存した snapshot は source `macos.ax`・同一の payload の `v: 4`（`lines` なし）として返します。store migration は伴いません。以前のリリースが書き出した NDJSON ファイルなど、JSON 上の `v: 3` event は引き続き有効です。古い `v` だけを理解する consumer は新しい `v` を受理する必要がありません。また、`v: 4` より前の Zanei リリースは、それ以降のリリースが書き込む `v: 4` の snapshot を解釈できません。envelope・event taxonomy・context・version 別 payload は closed です。`content.snapshot` の `v: 1`、`cutoff` を持つ v2、`complete` を持つ v3 / v4、`lines` を持つ v2 / v3、`lines` のない v4 の `macos.ocr` event、`lines` を持つそれ以外の source の v4 event、当初からの 13 type の v2 / v3 / v4 / v5、5 以外の `v` を持つ `audio_input` type、未知の field・event type は不正です。type の追加には新しい最小 `v` が必要です。store migration は要りません。以前のリリースのストア reader は、下記のとおり認識できない type の row を読み飛ばします。
+envelope version は出力全体ではなく event type と payload ごとに決まります。当初からの 13 type は `v: 1`、現在の `content.snapshot` event は `v: 4`、`audio_input.start`・`audio_input.stop` と `transcript.*` の type は `v: 5` が必要です。ストアは row ごとの version を持たず、保存された snapshot の形から読み方が決まります。`query`・`export`・MCP `query_events` は、保持中の v2 snapshot を打ち切り理由を捏造せず `complete` field を持つ `v: 2` のまま返し、以前のリリースが v3 として保存した snapshot は source `macos.ax`・同一の payload の `v: 4`（`lines` なし）として返します。store migration は伴いません。以前のリリースが書き出した NDJSON ファイルなど、JSON 上の `v: 3` event は引き続き有効です。古い `v` だけを理解する consumer は新しい `v` を受理する必要がありません。また、`v: 4` より前の Zanei リリースは、それ以降のリリースが書き込む `v: 4` の snapshot を解釈できません。envelope・event taxonomy・context・version 別 payload は closed です。`content.snapshot` の `v: 1`、`cutoff` を持つ v2、`complete` を持つ v3 / v4、`lines` を持つ v2 / v3、`lines` のない v4 の `macos.ocr` event、`lines` を持つそれ以外の source の v4 event、当初からの 13 type の v2 / v3 / v4 / v5、5 以外の `v` を持つ `audio_input` / `transcript` type、未知の field・event type は不正です。type の追加には新しい最小 `v` が必要です。store migration は要りません。以前のリリースのストア reader は、下記のとおり認識できない type の row を読み飛ばします。
 
 store reader は未知の event type を含む行を skip し、read 全体は失敗させません。CLI の `query` と `export` は JSON array の形を維持し、skip 件数を stderr に warning として出します。`--quiet` で抑止できます。MCP `query_events`、`timeline --format json`、structured MCP `get_timeline` は既存の result object に `skipped_unknown_types` を返します。
 

@@ -125,18 +125,22 @@ fn parse_events(events: &[Event]) -> Result<Vec<TimedEvent>, TimelineError> {
         .collect()
 }
 
-/// Microphone use belongs to whichever app holds the input, often one in the background,
-/// so it leaves the foreground app as it was. Before any other event, the foreground app is
+/// Microphone use and call transcripts belong to the call's app, often one in the background,
+/// so they leave the foreground app as it was. Before any other event, the foreground app is
 /// unknown and the event's own app stands in for it.
 fn attribute_foreground(events: &mut [TimedEvent]) {
     let mut foreground: Option<App> = None;
     for item in events {
-        let is_audio_input = matches!(
+        let is_call_audio = matches!(
             item.event.data,
-            EventData::AudioInputStart(_) | EventData::AudioInputStop(_)
+            EventData::AudioInputStart(_)
+                | EventData::AudioInputStop(_)
+                | EventData::TranscriptStart(_)
+                | EventData::TranscriptSegment(_)
+                | EventData::TranscriptStop(_)
         );
         match &foreground {
-            Some(app) if is_audio_input => item.foreground = app.clone(),
+            Some(app) if is_call_audio => item.foreground = app.clone(),
             _ => foreground = Some(item.foreground.clone()),
         }
     }
@@ -343,6 +347,8 @@ fn build_session(raw: &RawSession, granularity: Granularity, format: TimelineFor
         interactions: (granularity == Granularity::Fine).then(|| {
             events
                 .iter()
+                // Segments are counted in the activities; their text is read with a query.
+                .filter(|event| !matches!(event.data, EventData::TranscriptSegment(_)))
                 .map(|event| Interaction {
                     ts: event.ts.clone(),
                     activity: describe(event),

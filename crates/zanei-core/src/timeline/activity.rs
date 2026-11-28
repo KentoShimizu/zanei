@@ -1,12 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::schema::{Event, EventData, InputKeyKind};
+use crate::schema::{CallId, Event, EventData, InputKeyKind, TranscriptSide};
 
 const MAX_ACTIVITIES: usize = 5;
 
 pub(super) fn summarize(events: &[Event], app: &str) -> Vec<String> {
-    // Microphone use comes first: a session holds few such events, and they survive truncation.
-    let mut activities = audio_input_activities(events);
+    // Calls come first: a session holds few such activities, and they survive truncation.
+    let mut activities = transcript_activities(events);
+    activities.extend(audio_input_activities(events));
     activities.extend(browser_activities(events));
     activities.extend(editing_activities(events));
     activities.extend(shortcut_activities(events));
@@ -74,6 +75,12 @@ pub(super) fn describe(event: &Event) -> String {
         EventData::AudioInputStop(_) => {
             format!("{} stopped using the microphone", event.app.name)
         }
+        EventData::TranscriptStart(_) => {
+            format!("Started transcribing a call in {}", event.app.name)
+        }
+        EventData::TranscriptStop(_) => {
+            format!("Stopped transcribing the call in {}", event.app.name)
+        }
         _ => event.event_type.clone(),
     }
 }
@@ -88,6 +95,58 @@ fn audio_input_activities(events: &[Event]) -> Vec<String> {
             )
         })
         .map(describe)
+        .collect()
+}
+
+/// One line per call instead of one per segment, as content snapshots are counted.
+fn transcript_activities(events: &[Event]) -> Vec<String> {
+    struct Call<'a> {
+        app: &'a str,
+        first: &'a str,
+        last: &'a str,
+        myself: u64,
+        others: u64,
+    }
+    let mut calls: Vec<(&CallId, Call<'_>)> = Vec::new();
+    for event in events {
+        let (call_id, side) = match &event.data {
+            EventData::TranscriptStart(data) => (&data.call_id, None),
+            EventData::TranscriptSegment(data) => (&data.call_id, Some(data.side)),
+            EventData::TranscriptStop(data) => (&data.call_id, None),
+            _ => continue,
+        };
+        let index = calls
+            .iter()
+            .position(|(id, _)| *id == call_id)
+            .unwrap_or_else(|| {
+                calls.push((
+                    call_id,
+                    Call {
+                        app: &event.app.name,
+                        first: &event.ts,
+                        last: &event.ts,
+                        myself: 0,
+                        others: 0,
+                    },
+                ));
+                calls.len() - 1
+            });
+        let call = &mut calls[index].1;
+        call.last = &event.ts;
+        match side {
+            Some(TranscriptSide::Myself) => call.myself += 1,
+            Some(TranscriptSide::Others) => call.others += 1,
+            None => {}
+        }
+    }
+    calls
+        .into_iter()
+        .map(|(_, call)| {
+            format!(
+                "Transcribed a call in {} from {} to {}: {} segments by self, {} by others",
+                call.app, call.first, call.last, call.myself, call.others
+            )
+        })
         .collect()
 }
 

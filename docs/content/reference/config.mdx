@@ -60,17 +60,22 @@ include_only_websites = []
 [output]
 batch_interval_s = 5
 retention_hours = 48            # short-lived retention by default
+
+[meeting]                       # which calls may be offered for transcription (needs "transcript" in sources)
+call_apps = ["us.zoom.xos", "com.microsoft.teams2", "com.tinyspeck.slackmacgap", "Cisco-Systems.Spark"]
+call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]
+# locale = "ja-JP"              # absent: the first supported language in the macOS preferred languages
 ```
 
 There is no egress-related setting; external transmission does not exist as a feature.
 
 ## Validation
 
-Validation runs after omitted settings are filled with their defaults. Only the 18 keys below and the optional [`[filter.capture_policy]`](#filtercapture_policy) table, in their declared sections, are accepted; any other key makes the file invalid. `config init` writes all 18 options and never writes `[filter.capture_policy]`. A file that violates a rule is not accepted: every command that loads it, including `config show` and `config edit`, exits with code 1. Invalid values given to `config set` or `filter` are usage errors (code 2) and nothing is saved. `config set` accepts only scalar keys (`capture.text_content`, `capture.content_snapshot`, `output.batch_interval_s`, `output.retention_hours`); array keys are edited with `filter` or by hand.
+Validation runs after omitted settings are filled with their defaults. Only the 21 keys below and the optional [`[filter.capture_policy]`](#filtercapture_policy) table, in their declared sections, are accepted; any other key makes the file invalid. `config init` writes all of them except `meeting.locale`, and never writes `[filter.capture_policy]`. A file that violates a rule is not accepted: every command that loads it, including `config show` and `config edit`, exits with code 1. Invalid values given to `config set` or `filter` are usage errors (code 2) and nothing is saved. `config set` accepts only scalar keys (`capture.text_content`, `capture.content_snapshot`, `output.batch_interval_s`, `output.retention_hours`); array keys are edited with `filter` or by hand.
 
 | Key | Accepted values |
 | --- | --- |
-| `capture.sources` | Zero or more of `app`, `window`, `ui`, `input`, `browser`, `audio_input`; no duplicates |
+| `capture.sources` | Zero or more of `app`, `window`, `ui`, `input`, `browser`, `audio_input`, `transcript`; no duplicates |
 | `capture.text_content` | TOML boolean; `config set` accepts exactly `true` or `false` |
 | `capture.content_snapshot` | TOML boolean; `config set` accepts exactly `true` or `false`. Enabling it shows the current scope and asks `[y/N]`; see the [CLI reference](/reference/cli#config) |
 | `filter.exclude_apps`, `filter.include_only_apps` | Strings; each non-empty, no leading or trailing whitespace, unique within the list ignoring case. `filter ... add` of a value already present (including a case-only variant) is a no-op (code 0) |
@@ -79,12 +84,15 @@ Validation runs after omitted settings are filled with their defaults. Only the 
 | `filter.text_content.exclude_websites`, `filter.text_content.include_only_websites`, `filter.content_snapshot.exclude_websites`, `filter.content_snapshot.include_only_websites` | The same domain-list rules; all four default to `[]` |
 | `filter.redactors` | Zero or more of `email`, `credit_card`, `token`; no duplicates. `email` is available but is not enabled by default |
 | `output.batch_interval_s`, `output.retention_hours` | Unsigned integer (`u64`) greater than zero |
+| `meeting.call_apps` | Bundle identifiers: dot-separated segments of ASCII letters, digits, and `-`, at least two segments; display names are refused. Non-empty, no surrounding whitespace, unique ignoring case |
+| `meeting.call_sites` | The same domain-list rules as `filter.exclude_websites` |
+| `meeting.locale` | Optional. A locale such as `ja-JP` or `en-US`: a language subtag of 2–3 letters, then `-`-separated subtags of 2–8 letters or digits |
 | `[filter.capture_policy]` | Optional and absent by default. When the table is present, `browser` and `ide` and every key inside them are required; `allowed_apps` is optional. See [`[filter.capture_policy]`](#filtercapture_policy) |
 ## `[capture]`
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | Which event families to capture. Without `browser`, browser Automation is required for eligible content snapshots or when `text_content` is enabled with `ui` or `input`; `window` alone does not require it (see [permissions](/guides/permissions)). `audio_input` covers `audio_input.start` and `audio_input.stop` |
+| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | Which event families to capture. Without `browser`, browser Automation is required for eligible content snapshots or when `text_content` is enabled with `ui` or `input`; `window` alone does not require it (see [permissions](/guides/permissions)). `audio_input` covers `audio_input.start` and `audio_input.stop`. `transcript` covers `transcript.*`; it is never a default and turns on call transcription, which still asks the user for each call |
 | `text_content` | `false` | Capture typed/field content (`ui.value`, `input.key`, clipboard contents). Off by default; see the [privacy model](/guides/privacy) |
 | `content_snapshot` | `false` | Capture the text shown in the frontmost window as `content.snapshot`, from Accessibility or the text-recognition (OCR) fallback when Screen Recording is granted (see the [privacy model](/guides/privacy#content-snapshots-are-opt-in)). Independent from `sources` and `text_content`; even with `window` absent from `sources`, this opt-in requires Accessibility and can record snapshots. Restart required |
 
@@ -202,9 +210,19 @@ allowed_apps = ["Notes", "Google Chrome"]
 `zanei record` emits NDJSON as events are recorded. The daemon writes to the single local SQLite
 store; neither output behavior nor the store backend is configurable.
 
+## `[meeting]`
+
+Call transcription is on only while `transcript` is in `capture.sources`. These lists decide which calls the recorder offers to transcribe: a call app on `call_apps`, or Chrome or Safari showing a host on `call_sites`, that uses the microphone. Removing an entry stops offering its calls. `[filter]` exclusions apply first, so an excluded app or site is never offered.
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `call_apps` | Zoom, Microsoft Teams, Slack, and Webex bundle IDs shown in the full example | Call apps, by bundle identifier |
+| `call_sites` | `["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]` | Meeting site hosts in Chrome and Safari; a host also covers its subdomains, with the same dot-boundary match as website filters |
+| `locale` | absent | Speech locale of transcripts. Absent: the first language in the macOS preferred languages that transcription supports |
+
 ## Change propagation
 
-- `[filter]`, `[filter.text_content]`, and `[filter.content_snapshot]` changes are picked up by the daemon's config watch (roughly 2-second intervals) and apply within a few seconds; no restart is needed.
+- `[filter]`, `[filter.text_content]`, `[filter.content_snapshot]`, and `[meeting]` changes are picked up by the daemon's config watch (roughly 2-second intervals) and apply within a few seconds; no restart is needed.
 - `output.retention_hours` is picked up by the daemon without a restart and immediately purges
   events outside the new window. Other changes (e.g. `capture.sources`, `capture.content_snapshot`, and
   `output.batch_interval_s`) take effect after a daemon restart:
