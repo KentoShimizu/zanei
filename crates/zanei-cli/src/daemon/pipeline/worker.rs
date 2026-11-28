@@ -13,7 +13,7 @@ use std::{
 use zanei_collector::RawEvent;
 use zanei_core::{
     normalize::{NormalizedEvent, Normalizer},
-    privacy::{PendingEvent, PrivacyFilter},
+    privacy::{PairedUses, PendingEvent, PrivacyFilter},
     sink::{Sink, StreamSink},
     store::DaemonState,
 };
@@ -46,6 +46,7 @@ pub(super) struct Worker {
     control_receiver: Receiver<Control>,
     gate: SourceGate,
     filter: PrivacyFilter,
+    paired: PairedUses,
     normalizer: Normalizer,
     destination: Destination,
     batch_interval: Duration,
@@ -63,6 +64,7 @@ impl Worker {
         control_receiver: Receiver<Control>,
         gate: SourceGate,
         filter: PrivacyFilter,
+        paired: PairedUses,
         destination: Destination,
         batch_interval: Duration,
         dropped: Arc<AtomicU64>,
@@ -73,6 +75,7 @@ impl Worker {
             control_receiver,
             gate,
             filter,
+            paired,
             normalizer: Normalizer::new(),
             destination,
             batch_interval,
@@ -137,17 +140,19 @@ impl Worker {
             } => {
                 // Pending normalization has not crossed privacy yet. Apply both revisions
                 // before persistence so a relaxation cannot restore an old suppressed body.
+                // The unstored batch comes first: both are rejudged in admission order.
                 let pending = self.normalizer.flush();
-                let pending: Vec<_> = pending
-                    .into_iter()
-                    .filter_map(|event| self.filter.process_pending(event))
-                    .filter_map(|event| filter.reprocess(event))
-                    .collect();
+                let mut unstored = match &mut self.destination {
+                    Destination::Store(store) => store.take_batch(),
+                    Destination::Stream(_) => Vec::new(),
+                };
+                unstored.extend(
+                    pending
+                        .into_iter()
+                        .filter_map(|event| self.paired.admit(&self.filter, event)),
+                );
                 self.filter = filter;
-                if let Destination::Store(store) = &mut self.destination {
-                    store.replace_filter(&self.filter)?;
-                }
-                for event in pending {
+                for event in self.paired.readmit(&self.filter, unstored) {
                     self.destination.write(event)?;
                 }
                 self.destination.flush(Instant::now())?;
@@ -203,7 +208,7 @@ impl Worker {
 
     fn write_events(&mut self, events: Vec<NormalizedEvent>) -> Result<(), DaemonError> {
         for event in events {
-            let event = self.filter.process_pending(event);
+            let event = self.paired.admit(&self.filter, event);
             if let Some(event) = event {
                 self.destination.write(event)?;
             }

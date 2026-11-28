@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- Zanei records which app uses audio input, such as the microphone, and
+  when: `audio_input.start` when an app begins and `audio_input.stop` when it
+  ends, from `macos.coreaudio` on macOS 14 or later. Zanei never opens the
+  microphone, records no audio, device names, or input levels, and asks for
+  no permission. A helper process, such as a browser's audio helper, is
+  attributed to its app, so the bundle identifier matches the app's window
+  events. Starts and stops alternate per app: stopping, pausing, sleep, and a
+  filter change that excludes the app close an open use, and starting,
+  resuming, and waking reopen the uses still running. After the recorder ends
+  abnormally, the next start closes the uses that ended meanwhile. The
+  `audio_input` source is on by default; app exclusions apply as to every
+  other event. For Chrome and Safari, website rules judge a start by the page
+  its window shows. A stop is recorded exactly when the start it closes was,
+  so starts and stops stay paired under every website and window rule.
+
 ## 0.7.0 — 2026-10-12
 
 - Content snapshots can read a window's text from its pixels when Accessibility

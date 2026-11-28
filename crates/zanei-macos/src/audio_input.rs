@@ -22,9 +22,13 @@ use std::{
 };
 
 use zanei_collector::{Capability, Collector, CollectorError, RawEvent};
-use zanei_core::schema::{App, EmptyData, Event, EventData, Window};
+use zanei_core::{
+    privacy::UseKey,
+    schema::{App, CaptureContext, EmptyData, Event, EventData, Window},
+};
 
 use crate::{
+    CapturePolicy,
     ffi::{audio_process, window_list, workspace::running_applications},
     workspace::{ApplicationInfo, WorkspaceEvent},
 };
@@ -41,6 +45,7 @@ const NO_CAPABILITIES: [Capability; 0] = [];
 
 pub struct AudioInputCollector {
     lifecycle: Arc<Mutex<Receiver<WorkspaceEvent>>>,
+    policy: CapturePolicy,
     state: Arc<State>,
     worker: Option<Worker>,
     dropped_events: Arc<AtomicU64>,
@@ -52,11 +57,13 @@ struct Worker {
 }
 
 impl AudioInputCollector {
-    /// `lifecycle` carries workspace sleep and wake notifications.
+    /// `lifecycle` carries workspace sleep and wake notifications; `policy` supplies the
+    /// page a browser shows when it starts using input, as for other collectors' events.
     #[must_use]
-    pub fn new(lifecycle: Receiver<WorkspaceEvent>) -> Self {
+    pub fn new(lifecycle: Receiver<WorkspaceEvent>, policy: CapturePolicy) -> Self {
         Self {
             lifecycle: Arc::new(Mutex::new(lifecycle)),
+            policy,
             state: Arc::default(),
             worker: None,
             dropped_events: Arc::new(AtomicU64::new(0)),
@@ -107,10 +114,11 @@ impl Collector for AudioInputCollector {
         let lifecycle = Arc::clone(&self.lifecycle);
         let state = Arc::clone(&self.state);
         let dropped = Arc::clone(&self.dropped_events);
+        let policy = self.policy.clone();
         let handle = thread::Builder::new()
             .name("zanei-audio-input".to_owned())
             .spawn(move || {
-                let mut system = NativeAudioInput::new();
+                let mut system = NativeAudioInput::new(policy);
                 let output = Output {
                     sender: &sender,
                     dropped: &dropped,
@@ -153,10 +161,10 @@ pub fn recorded_open_uses<'a>(events: impl IntoIterator<Item = &'a Event>) -> Ve
     for event in events {
         match event.data {
             EventData::AudioInputStart(_) => {
-                open.insert(AppKey::of(&event.app), event.app.clone());
+                open.insert(UseKey::of(&event.app), event.app.clone());
             }
             EventData::AudioInputStop(_) => {
-                open.remove(&AppKey::of(&event.app));
+                open.remove(&UseKey::of(&event.app));
             }
             _ => {}
         }
@@ -192,6 +200,9 @@ trait AudioInputSystem {
     fn running_applications(&self) -> Vec<ApplicationInfo>;
     fn executable(&self, pid: i64) -> Option<PathBuf>;
     fn front_window(&self, pid: i64) -> Option<Window>;
+    /// The page a browser window shows, for site rules, or `None` when the capture policy
+    /// denies recording this use.
+    fn capture_context(&self, app: &App, window: Option<&Window>) -> Option<CaptureContext>;
 }
 
 struct NativeAudioInput {
@@ -200,10 +211,11 @@ struct NativeAudioInput {
     restarted: Arc<AtomicBool>,
     listeners: Option<audio_process::ProcessListeners>,
     last_reconcile: Instant,
+    policy: CapturePolicy,
 }
 
 impl NativeAudioInput {
-    fn new() -> Self {
+    fn new(policy: CapturePolicy) -> Self {
         let (sender, changes) = sync_channel(CHANGE_QUEUE_CAPACITY);
         Self {
             sender,
@@ -211,6 +223,7 @@ impl NativeAudioInput {
             restarted: Arc::default(),
             listeners: None,
             last_reconcile: Instant::now(),
+            policy,
         }
     }
 }
@@ -271,6 +284,14 @@ impl AudioInputSystem for NativeAudioInput {
             id: window.id,
         })
     }
+
+    fn capture_context(&self, app: &App, window: Option<&Window>) -> Option<CaptureContext> {
+        self.policy.use_context(
+            app,
+            window.and_then(|window| window.id),
+            window.and_then(|window| window.title.as_deref()),
+        )
+    }
 }
 
 struct Output<'a> {
@@ -279,7 +300,13 @@ struct Output<'a> {
 }
 
 impl Output<'_> {
-    fn send(&self, data: EventData, app: App, window: Option<Window>) -> Result<(), Unsent> {
+    fn send(
+        &self,
+        data: EventData,
+        app: App,
+        window: Option<Window>,
+        capture_context: CaptureContext,
+    ) -> Result<(), Unsent> {
         let sent = self.sender.try_send(RawEvent {
             observed_at: None,
             source: SOURCE.to_owned(),
@@ -288,7 +315,7 @@ impl Output<'_> {
             window,
             element: None,
             data,
-            capture_context: Default::default(),
+            capture_context,
         });
         sent.map_err(|error| match error {
             TrySendError::Full(_) => Unsent::Full,
@@ -297,7 +324,12 @@ impl Output<'_> {
     }
 
     fn stop(&self, app: App) -> Result<(), Unsent> {
-        self.send(EventData::AudioInputStop(EmptyData {}), app, None)
+        self.send(
+            EventData::AudioInputStop(EmptyData {}),
+            app,
+            None,
+            Default::default(),
+        )
     }
 }
 
@@ -377,7 +409,7 @@ fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output
     let mut current = BTreeMap::new();
     for process in processes {
         if let Some(app) = attribute(&process, &apps, |pid| system.executable(pid)) {
-            current.entry(AppKey::of(&app)).or_insert(app);
+            current.entry(UseKey::of(&app)).or_insert(app);
         }
     }
     let mut uses = lock(uses);
@@ -388,8 +420,14 @@ fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output
             continue;
         }
         let window = app.pid.and_then(|pid| system.front_window(pid));
+        let Some(context) = system.capture_context(&app, window.as_ref()) else {
+            // A denied use is open but unrecorded: no start, and the pipeline drops its
+            // stop because no start was admitted.
+            uses.open.insert(key, app);
+            continue;
+        };
         let start = EventData::AudioInputStart(EmptyData {});
-        if output.send(start, app.clone(), window).is_ok() {
+        if output.send(start, app.clone(), window, context).is_ok() {
             uses.open.insert(key, app);
         }
     }
@@ -467,25 +505,10 @@ fn outermost_app(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// An app as the filters and Pantaray key it: by bundle identifier, else by name.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum AppKey {
-    Bundle(String),
-    Name(String),
-}
-
-impl AppKey {
-    fn of(app: &App) -> Self {
-        app.bundle_id
-            .clone()
-            .map_or_else(|| Self::Name(app.name.clone()), Self::Bundle)
-    }
-}
-
 /// The uses recorded as open, each with the app its start named.
 #[derive(Default)]
 struct OpenUses {
-    open: BTreeMap<AppKey, App>,
+    open: BTreeMap<UseKey, App>,
 }
 
 impl OpenUses {
@@ -493,7 +516,7 @@ impl OpenUses {
         Self {
             open: apps
                 .into_iter()
-                .map(|app| (AppKey::of(&app), app))
+                .map(|app| (UseKey::of(&app), app))
                 .collect(),
         }
     }

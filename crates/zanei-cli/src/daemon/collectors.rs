@@ -6,9 +6,14 @@ use std::{
 };
 
 use zanei_collector::{Capability, Collector, RawEvent};
-use zanei_core::config::{CaptureConfig, CaptureSource, Config, FilterConfig};
+use zanei_core::{
+    config::{CaptureConfig, CaptureSource, Config, FilterConfig},
+    schema::App,
+    store::{QueryFilter, StoreError, StoreReader},
+};
 use zanei_macos::{
     CapturePolicy, SecureInputMonitor, SecureInputProbe,
+    audio_input::{AudioInputCollector, recorded_open_uses},
     ax::{AxCollector, AxCollectorOptions, click_channel},
     browser_context::{BrowserTarget, required_browser_targets},
     chrome::{
@@ -36,12 +41,14 @@ pub(crate) struct CollectorSet {
     pub(super) content_snapshot: Option<Managed<ContentSnapshotCollector>>,
     pub(super) eventtap: Option<Managed<EventTapCollector>>,
     pub(super) chrome: Option<Managed<ChromeCollector>>,
+    pub(super) audio_input: Option<Managed<AudioInputCollector>>,
     chrome_eligibility: ChromeEligibilityPublisher,
     pub(super) browser_targets: BTreeSet<BrowserTarget>,
     capture_policy: CapturePolicy,
     chrome_observer: ChromeObserver,
     focus_context: FocusContext,
     capture: CaptureConfig,
+    filter: FilterConfig,
     _secure_input_monitor: Option<SecureInputMonitor>,
     pub(super) retained_collector_health: BTreeMap<String, CollectorCounters>,
     pub(super) producer_failures: ProducerFailures,
@@ -120,6 +127,9 @@ impl CollectorSet {
         let capture_content = config.capture.content_snapshot;
         let capture_input = sources.contains(&CaptureSource::Input);
         let capture_browser = sources.contains(&CaptureSource::Browser);
+        // Below macOS 14 no API names the process using input, so nothing is recorded.
+        let capture_audio_input =
+            sources.contains(&CaptureSource::AudioInput) && AudioInputCollector::supported();
         let browser_targets = required_browser_targets(&config.capture, &config.filter);
         let browser_required = !browser_targets.is_empty();
         let capture_ax = capture_window
@@ -137,7 +147,12 @@ impl CollectorSet {
         // Queue the content reset before AX publishes the focus resync trigger.
         let content_lifecycle = capture_content.then(|| subscriber(&mut subscribers));
         let ax_lifecycle = capture_ax.then(|| subscriber(&mut subscribers));
-        let workspace = (capture_app || capture_ax || capture_browser || browser_required)
+        let audio_lifecycle = capture_audio_input.then(|| subscriber(&mut subscribers));
+        let workspace = (capture_app
+            || capture_ax
+            || capture_browser
+            || browser_required
+            || capture_audio_input)
             .then(|| Managed::new(WorkspaceCollector::new(subscribers)));
 
         let (click_sender, click_receiver) = click_channel();
@@ -171,6 +186,9 @@ impl CollectorSet {
             config.filter.clone(),
             secure_input_probe.clone(),
         );
+        let audio_input = audio_lifecycle.map(|lifecycle| {
+            Managed::new(AudioInputCollector::new(lifecycle, capture_policy.clone()))
+        });
         let content_snapshot = match (
             snapshot_trigger_receiver,
             content_lifecycle,
@@ -243,12 +261,14 @@ impl CollectorSet {
             content_snapshot,
             eventtap,
             chrome,
+            audio_input,
             chrome_eligibility,
             browser_targets,
             capture_policy,
             chrome_observer,
             focus_context: focus_context.clone(),
             capture: config.capture.clone(),
+            filter: config.filter.clone(),
             _secure_input_monitor: secure_input_monitor,
             retained_collector_health: BTreeMap::new(),
             producer_failures,
@@ -269,7 +289,20 @@ impl CollectorSet {
         self.eventtap.is_some()
     }
 
+    pub(crate) fn filter_differs(&self, filter: &FilterConfig) -> bool {
+        self.filter != *filter
+    }
+
+    /// Hands the audio input collector the uses the store records as still open, so a
+    /// crash never leaves a use open past the next start.
+    pub(crate) fn restore_audio_input(&self, open: Vec<App>) {
+        if let Some(audio_input) = &self.audio_input {
+            audio_input.collector.restore(open);
+        }
+    }
+
     pub(crate) fn replace_filter(&mut self, filter: FilterConfig) {
+        self.filter.clone_from(&filter);
         let browser_targets = required_browser_targets(&self.capture, &filter);
         let browser_required = !browser_targets.is_empty();
         let browser_targets_changed = browser_targets != self.browser_targets;
@@ -433,6 +466,8 @@ impl SourceGate {
             Some(CaptureSource::Input)
         } else if event_type.starts_with("browser.") {
             Some(CaptureSource::Browser)
+        } else if event_type.starts_with("audio_input.") {
+            Some(CaptureSource::AudioInput)
         } else if event_type.starts_with("content.") {
             return self.content_snapshot;
         } else {
@@ -440,6 +475,20 @@ impl SourceGate {
         };
         source.is_some_and(|source| self.sources.contains(&source))
     }
+}
+
+/// The audio input uses the store records as open: started and not stopped.
+pub(crate) fn recorded_audio_input_uses(
+    reader: &StoreReader,
+    retention_hours: u64,
+) -> Result<Vec<App>, StoreError> {
+    let filter = QueryFilter {
+        types: vec!["audio_input.*".to_owned()],
+        ..QueryFilter::default()
+    };
+    Ok(recorded_open_uses(
+        &reader.query(&filter, retention_hours)?.events,
+    ))
 }
 
 fn subscriber(subscribers: &mut Vec<SyncSender<WorkspaceEvent>>) -> Receiver<WorkspaceEvent> {

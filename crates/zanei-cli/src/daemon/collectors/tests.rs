@@ -56,7 +56,13 @@ fn source_gate_maps_support_collector_events_to_configured_families() {
     assert!(gate.allows_type("clipboard.copy"));
     assert!(gate.allows_type("browser.navigate"));
     assert!(!gate.allows_type("content.snapshot"));
+    assert!(!gate.allows_type("audio_input.start"));
     assert!(!gate.allows_type("future.event"));
+
+    let audio_input = SourceGate::new(&[CaptureSource::AudioInput], false);
+    assert!(audio_input.allows_type("audio_input.start"));
+    assert!(audio_input.allows_type("audio_input.stop"));
+    assert!(!audio_input.allows_type("app.launch"));
 }
 
 #[test]
@@ -200,6 +206,7 @@ fn content_worker_lifecycle_order_keeps_trigger_production_outside_its_lifetime(
             CollectorKind::ContentSnapshot,
             CollectorKind::Ax,
             CollectorKind::Chrome,
+            CollectorKind::AudioInput,
             CollectorKind::Workspace,
             CollectorKind::EventTap,
         ]
@@ -249,6 +256,19 @@ fn ui_only_gate_rejects_input_and_clipboard_events() {
     ] {
         assert!(!gate.allows_type(event_type));
     }
+}
+
+#[test]
+fn audio_input_alone_needs_no_permission_and_keeps_workspace_sleep_notifications() {
+    let mut config = zanei_core::config::Config::default();
+    config.capture.sources = vec![CaptureSource::AudioInput];
+    let collectors = CollectorSet::new(&config);
+    let supported = zanei_macos::audio_input::AudioInputCollector::supported();
+
+    assert_eq!(collectors.audio_input.is_some(), supported);
+    assert_eq!(collectors.workspace.is_some(), supported);
+    assert!(collectors.ax.is_none());
+    assert!(collectors.required_capabilities().is_empty());
 }
 
 #[test]

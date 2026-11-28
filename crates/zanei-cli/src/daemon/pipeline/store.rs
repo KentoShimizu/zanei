@@ -3,11 +3,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use zanei_core::{
-    privacy::{PendingEvent, PrivacyFilter},
-    schema::Event,
-    store::DaemonState,
-};
+use zanei_core::{privacy::PendingEvent, schema::Event, store::DaemonState};
 
 use super::super::DaemonError;
 use super::SharedStoreWriter;
@@ -95,15 +91,10 @@ impl StoreDestination {
         Ok(self.batch_bytes >= MAX_BATCH_BYTES)
     }
 
-    pub(super) fn replace_filter(&mut self, filter: &PrivacyFilter) -> Result<(), DaemonError> {
-        let batch = std::mem::take(&mut self.batch);
+    /// Hands back the events not yet stored, for a replacement filter to judge again.
+    pub(super) fn take_batch(&mut self) -> Vec<PendingEvent> {
         self.batch_bytes = 0;
-        for event in batch {
-            if let Some(event) = filter.reprocess(event) {
-                self.write(event)?;
-            }
-        }
-        Ok(())
+        std::mem::take(&mut self.batch)
     }
 
     pub(super) fn batch_len(&self) -> usize {

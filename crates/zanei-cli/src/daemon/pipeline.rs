@@ -20,7 +20,7 @@ use zanei_collector::{COLLECTOR_CHANNEL_CAPACITY, RawEvent};
 use zanei_core::schema::Event;
 use zanei_core::{
     config::{Config, FilterConfig},
-    privacy::PrivacyFilter,
+    privacy::{PairedUses, PrivacyFilter},
     sink::StreamSink,
     store::{DaemonState, StoreWriter},
 };
@@ -46,13 +46,18 @@ pub(crate) struct Pipeline {
 }
 
 impl Pipeline {
-    pub(crate) fn store(config: &Config, writer: SharedStoreWriter) -> Result<Self, DaemonError> {
+    /// `open_uses` are the audio input uses the store records as open; their stops pass.
+    pub(crate) fn store(
+        config: &Config,
+        writer: SharedStoreWriter,
+        open_uses: PairedUses,
+    ) -> Result<Self, DaemonError> {
         let store_health = Arc::new(Mutex::new(StoreHealth::Healthy));
         let destination = Destination::Store(Box::new(StoreDestination::new(
             writer,
             Arc::clone(&store_health),
         )));
-        Self::spawn(config, destination, store_health)
+        Self::spawn(config, destination, store_health, open_uses)
     }
 
     pub(crate) fn stream(
@@ -63,6 +68,7 @@ impl Pipeline {
             config,
             Destination::Stream(StreamSink::new(writer)),
             Arc::new(Mutex::new(StoreHealth::Healthy)),
+            PairedUses::default(),
         )
     }
 
@@ -70,6 +76,7 @@ impl Pipeline {
         config: &Config,
         destination: Destination,
         store_health: Arc<Mutex<StoreHealth>>,
+        open_uses: PairedUses,
     ) -> Result<Self, DaemonError> {
         let (raw_sender, raw_receiver) = mpsc::sync_channel(COLLECTOR_CHANNEL_CAPACITY);
         let (control_sender, control_receiver) = mpsc::channel();
@@ -88,6 +95,7 @@ impl Pipeline {
                     control_receiver,
                     gate,
                     filter,
+                    open_uses,
                     destination,
                     batch_interval,
                     worker_dropped,
@@ -119,7 +127,7 @@ impl Pipeline {
             writer,
             Arc::clone(&store_health),
         )));
-        Self::spawn(config, destination, store_health)
+        Self::spawn(config, destination, store_health, PairedUses::default())
     }
 
     #[cfg(test)]
@@ -246,7 +254,7 @@ mod tests {
         store::{DaemonState, StoreReader, StoreWriter},
     };
 
-    use super::{MAX_BATCH_EVENTS, Pipeline, StoreHealth, store::StorePersistence};
+    use super::{MAX_BATCH_EVENTS, PairedUses, Pipeline, StoreHealth, store::StorePersistence};
 
     #[test]
     fn stream_pipeline_applies_source_gate_before_output() {
@@ -312,6 +320,186 @@ mod tests {
     }
 
     #[test]
+    fn exclusion_change_keeps_admitted_stops_and_rejudges_other_pending_events() {
+        let audio_input = |data: EventData, bundle_id: &str| zanei_collector::RawEvent {
+            app: App {
+                name: bundle_id.to_owned(),
+                bundle_id: Some(bundle_id.to_owned()),
+                pid: Some(1),
+            },
+            window: None,
+            source: "macos.coreaudio".to_owned(),
+            ..raw(data.event_type(), data)
+        };
+        let start = || EventData::AudioInputStart(EmptyData {});
+        let stop = || EventData::AudioInputStop(EmptyData {});
+        let mut config = Config::default();
+        config.capture.sources = vec![CaptureSource::AudioInput, CaptureSource::Input];
+        config.capture.text_content = true;
+        config
+            .filter
+            .exclude_apps
+            .push("com.example.Excluded".to_owned());
+        let output = NamedTempFile::new().expect("temporary output");
+        let path = output.path().to_owned();
+        let file = output.reopen().expect("reopen output");
+        let mut pipeline =
+            Pipeline::stream(&config, Box::new(BufWriter::new(file))).expect("pipeline");
+        let send = |event| pipeline.sender().send(event).expect("event");
+
+        send(audio_input(start(), "com.example.Excluded"));
+        send(audio_input(start(), "us.zoom.xos"));
+        // Zoom's use started well before the change; its start is stored.
+        pipeline.flush().expect("store the start");
+        // Typing in another app is still pending when the filter changes.
+        send(raw("input.key", input_text("private")));
+        // The reload closes Zoom's use and replaces the filter without flushing first.
+        send(audio_input(stop(), "us.zoom.xos"));
+        let mut replacement = config.filter.clone();
+        replacement.exclude_apps.push("us.zoom.xos".to_owned());
+        replacement
+            .text_content
+            .exclude_apps
+            .push("dev.example.App".to_owned());
+        pipeline
+            .replace_filter(&replacement)
+            .expect("replace filter");
+        send(audio_input(start(), "us.zoom.xos"));
+        send(audio_input(stop(), "us.zoom.xos"));
+        pipeline.shutdown().expect("shutdown");
+
+        let output = fs::read_to_string(path).expect("read output");
+        let mut events = output
+            .lines()
+            .map(|line| serde_json::from_str::<Event>(line).expect("stored event"))
+            .map(|event| match event.data {
+                EventData::InputKey(data) => format!("input.key text={:?}", data.text),
+                _ => format!("{} {}", event.event_type, event.app.name),
+            })
+            .collect::<Vec<_>>();
+        events.sort();
+        assert_eq!(
+            events,
+            [
+                "audio_input.start us.zoom.xos",
+                "audio_input.stop us.zoom.xos",
+                "input.key text=None",
+            ]
+        );
+    }
+
+    #[test]
+    fn audio_input_stop_is_stored_exactly_when_its_start_was() {
+        let config = Config::from_toml(
+            r#"
+[capture]
+sources = ["audio_input"]
+[filter.capture_policy.browser]
+mode = "rules"
+default_policy = "block"
+on_url_unavailable = "block"
+block_auth = false
+block_payments = false
+allow_list = [{ host = "meet.google.com", path_prefix = "/", match_subdomains = false }]
+block_list = []
+[filter.capture_policy.ide]
+block_env_files = true
+on_file_name_unavailable = "block"
+"#,
+        )
+        .expect("site rules config");
+        let app = |name: &str| App {
+            name: name.to_owned(),
+            bundle_id: None,
+            pid: Some(1),
+        };
+        let start = |name: &str, title: &str, url: Option<&str>| zanei_collector::RawEvent {
+            app: app(name),
+            window: Some(Window {
+                title: Some(title.to_owned()),
+                id: Some(2),
+            }),
+            source: "macos.coreaudio".to_owned(),
+            capture_context: zanei_core::schema::CaptureContext {
+                url: url.map(Into::into),
+                surface: None,
+            },
+            ..raw(
+                "audio_input.start",
+                EventData::AudioInputStart(EmptyData {}),
+            )
+        };
+        let stop = |name: &str| zanei_collector::RawEvent {
+            app: app(name),
+            window: None,
+            source: "macos.coreaudio".to_owned(),
+            ..raw("audio_input.stop", EventData::AudioInputStop(EmptyData {}))
+        };
+        let store = NamedTempFile::new().expect("temporary store");
+        let writer = Arc::new(Mutex::new(
+            StoreWriter::open(store.path()).expect("store writer"),
+        ));
+        // Safari's use was left open in the store by the previous recorder.
+        let restored = PairedUses::new([&app("Safari")]);
+        let mut pipeline = Pipeline::store(&config, writer, restored).expect("pipeline");
+        for raw in [
+            // An allowed site: the start is stored, and so is its stop.
+            start(
+                "Google Chrome",
+                "Meet - Weekly",
+                Some("https://meet.google.com/abc"),
+            ),
+            stop("Google Chrome"),
+            // A blocked site, an unknown page, and a .env window: starts and stops dropped.
+            start(
+                "Google Chrome",
+                "Room",
+                Some("https://video.example.com/room"),
+            ),
+            stop("Google Chrome"),
+            start("Google Chrome", "Untitled", None),
+            stop("Google Chrome"),
+            start("Cursor", ".env — project", None),
+            stop("Cursor"),
+            // An editor window with an ordinary file: both stored.
+            start("Cursor", "main.rs — project", None),
+            stop("Cursor"),
+            // The restored use closes; a stop without any start does not appear.
+            stop("Safari"),
+            stop("Slack"),
+        ] {
+            pipeline.sender().send(raw).expect("audio input event");
+        }
+        pipeline.shutdown().expect("shutdown");
+
+        let stored = StoreReader::open(store.path())
+            .expect("store reader")
+            .query(
+                &zanei_core::store::QueryFilter {
+                    types: vec!["audio_input.*".to_owned()],
+                    ..Default::default()
+                },
+                48,
+            )
+            .expect("query");
+        let stored: Vec<_> = stored
+            .events
+            .iter()
+            .map(|event| format!("{} {}", event.event_type, event.app.name))
+            .collect();
+        assert_eq!(
+            stored,
+            [
+                "audio_input.start Google Chrome",
+                "audio_input.stop Google Chrome",
+                "audio_input.start Cursor",
+                "audio_input.stop Cursor",
+                "audio_input.stop Safari",
+            ]
+        );
+    }
+
+    #[test]
     fn store_pipeline_flushes_pending_events_during_shutdown() {
         let mut config = Config::default();
         config.capture.sources = vec![CaptureSource::App];
@@ -319,7 +507,7 @@ mod tests {
         let writer = Arc::new(Mutex::new(
             StoreWriter::open(store.path()).expect("store writer"),
         ));
-        let mut pipeline = Pipeline::store(&config, writer).expect("pipeline");
+        let mut pipeline = Pipeline::store(&config, writer, Default::default()).expect("pipeline");
 
         pipeline
             .sender()

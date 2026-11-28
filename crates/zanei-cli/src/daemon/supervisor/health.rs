@@ -127,6 +127,7 @@ impl CollectorSet {
         add_restart_degradation(&mut health.degraded, self.chrome.as_ref());
         add_restart_degradation(&mut health.degraded, self.workspace.as_ref());
         add_restart_degradation(&mut health.degraded, self.eventtap.as_ref());
+        add_restart_degradation(&mut health.degraded, self.audio_input.as_ref());
         for (name, counters) in &self.retained_collector_health {
             health.dropped = health.dropped.saturating_add(counters.dropped);
             add_failure_count(&mut health.collector_failures, name, counters.failures);
@@ -136,6 +137,15 @@ impl CollectorSet {
                 .dropped
                 .saturating_add(workspace.collector.dropped_events())
                 .saturating_add(workspace.relay_dropped);
+        }
+        if let Some(audio_input) = self.audio_input.as_ref() {
+            health.dropped = health
+                .dropped
+                .saturating_add(audio_input.collector.dropped_events())
+                .saturating_add(audio_input.relay_dropped);
+            if let Some(reason) = audio_input.collector.degraded_reason() {
+                health.degraded.insert("audio_input".to_owned(), reason);
+            }
         }
         if let Some(ax) = self.ax.as_ref() {
             health.dropped = health.dropped.saturating_add(ax.collector.dropped_events());

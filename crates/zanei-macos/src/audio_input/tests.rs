@@ -10,7 +10,7 @@ use std::{
 };
 
 use zanei_collector::RawEvent;
-use zanei_core::schema::{App, EmptyData, Event, EventData, Redaction, Window};
+use zanei_core::schema::{App, CaptureContext, EmptyData, Event, EventData, Redaction, Window};
 
 use super::{
     AudioInputSystem, InputProcess, OpenUses, Output, State, Wake, attribute, lock,
@@ -24,6 +24,7 @@ const CHROME_HELPER: i64 = 21;
 const CHROME_OTHER_HELPER: i64 = 22;
 const SLACK: i64 = 30;
 const SPEECH: i64 = 40;
+const MEET: &str = "https://meet.google.com/abc-defg-hij";
 
 enum Step {
     /// A change notification with the processes using input after it.
@@ -103,6 +104,14 @@ impl AudioInputSystem for FakeSystem {
             id: Some(7),
         })
     }
+
+    /// The capture policy denies the speech process; Chrome shows the meeting.
+    fn capture_context(&self, app: &App, _window: Option<&Window>) -> Option<CaptureContext> {
+        (app.pid != Some(SPEECH)).then(|| CaptureContext {
+            url: (app.pid == Some(CHROME)).then(|| MEET.into()),
+            surface: None,
+        })
+    }
 }
 
 fn running_apps() -> Vec<ApplicationInfo> {
@@ -145,11 +154,14 @@ fn process(pid: i64, responsible_pid: Option<i64>) -> InputProcess {
 }
 
 fn describe(event: RawEvent) -> String {
-    let title = event.window.and_then(|window| window.title);
-    match title {
-        Some(title) => format!("{} {} [{title}]", event.event_type, event.app.name),
-        None => format!("{} {}", event.event_type, event.app.name),
+    let mut line = format!("{} {}", event.event_type, event.app.name);
+    if let Some(title) = event.window.and_then(|window| window.title) {
+        line.push_str(&format!(" [{title}]"));
     }
+    if let Some(url) = event.capture_context.url {
+        line.push_str(&format!(" <{url}>"));
+    }
+    line
 }
 
 fn state(uses: OpenUses) -> State {
@@ -215,7 +227,9 @@ fn starts_and_stops_alternate_per_app() {
         batches,
         [
             vec!["audio_input.start zoom.us"],
-            vec!["audio_input.start Google Chrome [Meet - Weekly]"],
+            vec![
+                "audio_input.start Google Chrome [Meet - Weekly] <https://meet.google.com/abc-defg-hij>"
+            ],
             vec!["audio_input.stop zoom.us"],
             vec![],
             vec!["audio_input.stop Google Chrome"],
@@ -296,7 +310,7 @@ fn uses_the_store_left_open_are_closed_or_kept_on_start() {
         [
             vec![
                 "audio_input.stop Microsoft Teams",
-                "audio_input.start Google Chrome [Meet - Weekly]",
+                "audio_input.start Google Chrome [Meet - Weekly] <https://meet.google.com/abc-defg-hij>",
             ],
             vec!["audio_input.stop Google Chrome", "audio_input.stop zoom.us"],
         ]
@@ -319,7 +333,9 @@ fn events_that_did_not_fit_the_queue_are_written_later_not_lost() {
     assert_eq!(
         batches,
         [
-            vec!["audio_input.start Google Chrome [Meet - Weekly]"],
+            vec![
+                "audio_input.start Google Chrome [Meet - Weekly] <https://meet.google.com/abc-defg-hij>"
+            ],
             vec!["audio_input.start zoom.us"],
             vec!["audio_input.stop Google Chrome"],
         ]
@@ -366,6 +382,36 @@ fn a_failed_listener_install_is_reported_as_degraded() {
 
     let degraded = lock(&state.degraded).clone().expect("degraded");
     assert!(degraded.starts_with("CoreAudio rejected a change listener"));
+}
+
+#[test]
+fn a_use_the_capture_policy_denies_writes_no_start() {
+    let speech = || InputProcess {
+        pid: SPEECH,
+        bundle_id: Some("com.apple.CoreSpeech".to_owned()),
+        responsible_pid: Some(SPEECH),
+    };
+
+    let batches = run_steps(
+        vec![speech()],
+        vec![
+            Step::Reconcile(vec![speech()]),
+            Step::Input(vec![speech(), process(ZOOM, Some(ZOOM))]),
+        ],
+        OpenUses::default(),
+    );
+
+    // No start, and no retry on later checks. The stop still leaves; the pipeline drops it
+    // because it admitted no start for the use.
+    assert_eq!(
+        batches,
+        [
+            vec![],
+            vec![],
+            vec!["audio_input.start zoom.us"],
+            vec!["audio_input.stop corespeechd", "audio_input.stop zoom.us"],
+        ]
+    );
 }
 
 #[test]

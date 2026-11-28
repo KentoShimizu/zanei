@@ -2,6 +2,7 @@
 
 mod capture_policy;
 mod matcher;
+mod paired;
 mod redactor;
 
 use crate::config::FilterConfig;
@@ -10,6 +11,7 @@ use crate::schema::{App, Element, Event, EventData};
 
 pub use capture_policy::{CaptureDeniedReason, CapturePolicyDecision, evaluate_capture_policy};
 pub use matcher::{BUILT_IN_EXCLUDED_APP_NAMES, BUILT_IN_EXCLUDED_BUNDLE_IDS};
+pub use paired::{PairedUses, UseKey};
 
 use matcher::{app_is_allowed, extract_url_host, host_is_allowed};
 use redactor::redact_event;
@@ -107,6 +109,14 @@ impl PrivacyFilter {
         {
             return None;
         }
+        // An app's use of audio input on a page the site rules exclude is not recorded;
+        // its stop goes with it (see `PairedUses`).
+        if matches!(event.data, EventData::AudioInputStart(_))
+            && host.is_some()
+            && !global_host_allowed
+        {
+            return None;
+        }
         if !global_host_allowed
             || !app_is_allowed_for(PrivacyScope::TextContent, app, &self.config)
             || !site_allowed(PrivacyScope::TextContent)
@@ -122,6 +132,13 @@ impl PrivacyFilter {
         event = redact_event(event, &self.config.redactors);
         enforce_size_limits(&mut event);
         Some(PendingEvent { event, selectors })
+    }
+
+    /// Redacts an event admitted without the filter's rules, such as a paired stop.
+    fn redact(&self, mut pending: PendingEvent) -> PendingEvent {
+        pending.event = redact_event(pending.event, &self.config.redactors);
+        enforce_size_limits(&mut pending.event);
+        pending
     }
 
     /// Rechecks whether a snapshot may cross the capture-time privacy boundary.

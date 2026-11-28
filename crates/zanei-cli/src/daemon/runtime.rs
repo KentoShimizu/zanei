@@ -16,6 +16,7 @@ use zanei_core::{
     DaemonCapabilities,
     config::{CONFIG_WATCH_INTERVAL, Config, ConfigWatcher},
     normalize::format_timestamp,
+    privacy::PairedUses,
     store::{
         DaemonMode, DaemonState, LockedReason, StoreError, StoreFormat, StoreReader, StoreStatus,
         StoreWriter, purge_retired_plaintext, retired_plaintext_stores, set_aside_plaintext,
@@ -26,7 +27,7 @@ use zanei_macos::permission::{PermissionError, PermissionStatus, permission_stat
 
 use super::{
     DaemonError, StoreOwner, StoreOwnership,
-    collectors::{CollectorSet, merge_collector_failures},
+    collectors::{CollectorSet, merge_collector_failures, recorded_audio_input_uses},
     executable_guard::{ExecutableGuard, executable_shutdown_requested},
     main_thread,
     permission_worker::{PermissionRequestPoll, PermissionRequestWorker},
@@ -125,6 +126,8 @@ pub fn run_daemon(
             main_thread_observers,
         ))
     })?;
+    let open_uses = recorded_audio_input_uses(&reader, config.output.retention_hours)?;
+    collectors.restore_audio_input(open_uses.clone());
     let mut runtime_degraded = BTreeMap::new();
     apply_retention(
         &mut writer,
@@ -134,7 +137,8 @@ pub fn run_daemon(
         &mut runtime_degraded,
     )?;
     let writer = Arc::new(Mutex::new(writer));
-    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer))?;
+    let paired = PairedUses::new(&open_uses);
+    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired)?;
     let mut paused = false;
     let _main_thread_observers = main_thread_observers;
     main_thread::run(main_run_loop, "daemon-runtime", move || {
@@ -398,10 +402,7 @@ impl ActiveDaemon<'_> {
                 let retention_promoted = match self.config_watcher.reload_if_changed() {
                     Ok(Some(config)) => {
                         let previous_capabilities = self.collectors.required_capabilities();
-                        // Replace the downstream privacy filter first: events admitted by the old
-                        // collector policy, including queued events, must use the new filter.
-                        self.pipeline.replace_filter(&config.filter)?;
-                        self.collectors.replace_filter(config.filter.clone());
+                        self.replace_filter(&config.filter)?;
                         queue_permission_expansion(
                             &previous_capabilities,
                             &self.collectors.required_capabilities(),
