@@ -3,10 +3,11 @@
 //
 //   status [--locale <LOCALE>]   prints one HelperStatus line
 //   prepare [--locale <LOCALE>]  asks for the permissions, installs the speech model, exits
-//   session                      the line protocol on stdin and stdout, for one call
+//   session [--standalone]       the line protocol on stdin and stdout, for one call;
+//                                standalone (no host) asks and shows the recording itself
 //
 // stderr carries diagnostics for the recorder's log; it never carries transcript text.
-import Foundation
+import AppKit
 import MeetingCore
 import Speech
 
@@ -16,7 +17,7 @@ func note(_ message: String) {
 
 @main
 struct ZaneiMeeting {
-    static func main() async {
+    static func main() {
         let mode: Mode
         do { mode = try Mode(arguments: Array(CommandLine.arguments.dropFirst())) } catch {
             note("\(error)")
@@ -35,11 +36,19 @@ struct ZaneiMeeting {
             ).line)
             exit(0)
         }
-        switch mode {
-        case .status(let locale): print(await status(locale).line)
-        case .prepare(let locale): exit(await prepare(locale))
-        case .session: exit(await SessionController().run())
+        Task { @MainActor in
+            switch mode {
+            case .status(let locale): print(await status(locale).line)
+            case .prepare(let locale): exit(await prepare(locale))
+            case .session(let standalone): exit(await runSession(standalone: standalone))
+            }
+            exit(0)
         }
+        guard case .session(standalone: true) = mode else { dispatchMain() }
+        // The consent window and the menu bar item need the app's event loop, which also runs
+        // the main actor. No Dock icon.
+        NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.run()
     }
 }
 

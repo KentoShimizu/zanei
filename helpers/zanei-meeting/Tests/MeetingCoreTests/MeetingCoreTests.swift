@@ -67,7 +67,9 @@ import Testing
 @Test func parsesTheCommandLine() throws {
     #expect(try Mode(arguments: ["status"]) == .status(locale: nil))
     #expect(try Mode(arguments: ["prepare", "--locale", "en-US"]) == .prepare(locale: "en-US"))
-    #expect(try Mode(arguments: ["session"]) == .session)
+    #expect(try Mode(arguments: ["session"]) == .session(standalone: false))
+    #expect(try Mode(arguments: ["session", "--standalone"]) == .session(standalone: true))
+    #expect(throws: Mode.UsageError.self) { try Mode(arguments: ["session", "--host"]) }
     #expect(throws: Mode.UsageError.self) { try Mode(arguments: ["status", "--locale"]) }
     #expect(throws: Mode.UsageError.self) { try Mode(arguments: ["record"]) }
 }
@@ -101,4 +103,14 @@ import Testing
     let converted = try #require(AnalyzerConverter(format: analyzer).convert(buffer))
     #expect(converted.frameLength > 0)
     #expect(converted.peak > LoudnessLog.silencePeak)
+}
+
+@Test func speaksTheUsersLanguage() {
+    let japanese = UIText(app: "Zoom", preferredLanguages: ["ja-JP", "en-US"])
+    #expect(japanese.question == "Zoom の通話を文字起こししますか")
+    #expect(japanese.recording == "Zoom の通話を文字起こし中")
+    // The first preferred language the helper speaks wins.
+    #expect(UIText(app: "Zoom", preferredLanguages: ["fr-FR", "ja"]) == japanese)
+    #expect(UIText(app: "Zoom", preferredLanguages: ["en-GB", "ja-JP"]).question == "Transcribe the Zoom call?")
+    #expect(UIText(app: "Zoom", preferredLanguages: ["fr-FR"]).stop == "Stop")
 }

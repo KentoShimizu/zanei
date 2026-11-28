@@ -1,6 +1,7 @@
 // `zanei-meeting session`: one call's transcription, driven by the recorder over stdin and
 // stdout. Audio exists only in memory between the capture callbacks and the analyzers; nothing
 // is written to disk, so a crash or kill leaves no audio behind.
+import AppKit
 import AVFoundation
 import CoreAudio
 import MeetingCore
@@ -17,60 +18,39 @@ final class Output: Sendable {
     }
 }
 
-/// Asks the user whether to transcribe the call in `app`. The standalone consent window does not
-/// exist yet, so a recorder without a host transcribes no call.
-@MainActor
-func askConsent(app: String) async -> ConsentDecision {
-    .declined
-}
-
+/// Runs one session: the recorder's lines from stdin, the window and menu of a standalone
+/// session, and the capture. Returns the exit code.
 @available(macOS 26.0, *)
 @MainActor
-final class SessionController {
-    private let output = Output()
-    private var recorder: Recorder?
-
-    func run() async -> Int32 {
+func runSession(standalone: Bool) async -> Int32 {
+    let output = Output()
+    let text = { (app: String) in UIText(app: app, preferredLanguages: Locale.preferredLanguages) }
+    let loop = SessionLoop(standalone: standalone, effects: SessionEffects(
+        send: output.send,
+        ask: { app, answered in
+            let window = ConsentWindow(text(app), answered: answered)
+            return { window.close() }
+        },
+        start: { pids, locale in
+            let recorder = try await Recorder(pids: pids, locale: locale, output: output)
+            return Recording(updateTargets: recorder.updateTargets, stop: { await recorder.stop() })
+        },
+        showRecording: { pids, asked, stop in
+            let app = asked ?? pids.lazy.compactMap { NSRunningApplication(processIdentifier: $0)?.localizedName }.first ?? "?"
+            let menu = RecordingMenu(text(app), stopped: stop)
+            return { menu.remove() }
+        },
+        note: note))
+    let input = loop.input
+    Task.detached {
         do {
-            for try await line in FileHandle.standardInput.bytes.lines {
-                if let code = await handle(line) { return code }
-            }
+            for try await line in FileHandle.standardInput.bytes.lines { input.yield(.line(line)) }
         } catch {
             note("reading stdin failed: \(error)")
         }
-        // stdin closed: the recorder is gone. The audio dies with this process.
-        return 0
+        input.yield(.inputClosed)
     }
-
-    /// The exit code once the session is over.
-    private func handle(_ line: String) async -> Int32? {
-        let command: HelperCommand
-        do { command = try HelperCommand(line: line) } catch {
-            note("ignored an invalid command line: \(error)")
-            return nil
-        }
-        switch command {
-        case .ask(let app):
-            output.send(.consent(await askConsent(app: app)))
-        case .start(_, let pids, let locale) where recorder == nil:
-            do {
-                recorder = try await Recorder(pids: pids, locale: locale, output: output)
-                output.send(.recording)
-            } catch {
-                output.send(.failed(error as? HelperFailure ?? .captureFailed))
-                return 1
-            }
-        case .start:
-            note("ignored a second start")
-        case .updateTargets(let pids):
-            recorder?.updateTargets(pids)
-        case .stop:
-            await recorder?.stop()
-            output.send(.stopped)
-            return 0
-        }
-        return nil
-    }
+    return await loop.run()
 }
 
 @available(macOS 26.0, *)
