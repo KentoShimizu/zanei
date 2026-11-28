@@ -60,6 +60,7 @@ final class SideTranscriber: @unchecked Sendable {
     private let transcriber: SpeechTranscriber
     private let analyzer: SpeechAnalyzer
     private let format: AVAudioFormat
+    private let converter: AnalyzerConverter
     private let input: AsyncStream<AnalyzerInput>
     private let continuation: AsyncStream<AnalyzerInput>.Continuation
     private let anchorSeconds: Double
@@ -68,7 +69,6 @@ final class SideTranscriber: @unchecked Sendable {
 
     // Guarded by `lock`: `feed` runs on the capture queue.
     private let lock = NSLock()
-    private var converter: AVAudioConverter?
     private var timeline = Timeline()
     private var loudness = LoudnessLog()
 
@@ -86,6 +86,7 @@ final class SideTranscriber: @unchecked Sendable {
             throw HelperFailure.transcriberFailed
         }
         self.format = format
+        converter = AnalyzerConverter(format: format)
         analyzer = SpeechAnalyzer(modules: [transcriber])
         (input, continuation) = AsyncStream.makeStream(
             of: AnalyzerInput.self, bufferingPolicy: .bufferingOldest(Self.pendingBufferLimit))
@@ -123,32 +124,13 @@ final class SideTranscriber: @unchecked Sendable {
     func feed(_ buffer: AVAudioPCMBuffer, hostTime: UInt64) {
         lock.lock()
         defer { lock.unlock() }
-        guard let converted = convert(buffer), converted.frameLength > 0 else { return }
+        guard let converted = converter.convert(buffer), converted.frameLength > 0 else { return }
         let duration = Double(converted.frameLength) / format.sampleRate
         let placed = timeline.place(at: AVAudioTime.seconds(forHostTime: hostTime) - anchorSeconds, duration: duration)
-        loudness.record(start: placed.start, duration: duration, peak: buffer.peak)
+        loudness.record(start: placed.start, duration: duration, peak: converted.peak)
         let start = placed.explicit ? CMTime(seconds: placed.start, preferredTimescale: CMTimeScale(format.sampleRate)) : nil
         let input = AnalyzerInput(buffer: converted, bufferStartTime: start)
         if case .dropped = continuation.yield(input) { overflowed() }
-    }
-
-    private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-        if buffer.format == format { return buffer }
-        if converter?.inputFormat != buffer.format {
-            converter = AVAudioConverter(from: buffer.format, to: format)
-            converter?.downmix = true
-        }
-        let frames = (Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate).rounded(.up)
-        guard let converter, let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames) + 64) else {
-            return nil
-        }
-        nonisolated(unsafe) var consumed = false
-        let status = converter.convert(to: output, error: nil) { _, inputStatus in
-            inputStatus.pointee = consumed ? .noDataNow : .haveData
-            defer { consumed = true }
-            return consumed ? nil : buffer
-        }
-        return status == .error ? nil : output
     }
 
     /// Finalizes the pending speech and waits until its last segments are sent.
@@ -165,16 +147,5 @@ final class SideTranscriber: @unchecked Sendable {
         continuation.finish()
         results?.cancel()
         await analyzer.cancelAndFinishNow()
-    }
-}
-
-private extension AVAudioPCMBuffer {
-    /// The largest absolute sample of the first channel of a Float32 buffer (the tap and the
-    /// microphone deliver Float32).
-    var peak: Float {
-        guard let samples = floatChannelData?[0] else { return 1 }
-        var peak: Float = 0
-        for index in 0..<Int(frameLength) { peak = max(peak, abs(samples[index])) }
-        return peak
     }
 }

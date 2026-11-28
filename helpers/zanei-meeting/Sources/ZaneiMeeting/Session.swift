@@ -115,7 +115,7 @@ final class Recorder {
         do {
             let mine = mine
             try microphone.start(deliver: { buffer, time in mine.feed(buffer, hostTime: time) }) { route.report(.captureFailed) }
-            try listen(kAudioHardwarePropertyProcessObjectList) { [weak self] in self?.retarget() }
+            try listen(kAudioHardwarePropertyProcessObjectList) { [weak self] in self?.retarget(appPIDsReplaced: false) }
             // A restart destroys every tap and device the helper holds.
             try listen(kAudioHardwarePropertyServiceRestarted) { route.report(.captureFailed) }
             try openTap(targets())
@@ -129,7 +129,7 @@ final class Recorder {
 
     func updateTargets(_ pids: [Int32]) {
         appPIDs = Set(pids)
-        retarget()
+        retarget(appPIDsReplaced: true)
     }
 
     func stop() async {
@@ -155,13 +155,16 @@ final class Recorder {
     }
 
     /// Follows the call app's processes as they come and go.
-    private func retarget() {
-        let objects = targets()
-        guard !over, let tap, !objects.isEmpty, Set(objects) != Set(tapped) else { return }
-        if tap.update(processes: objects) {
-            tapped = objects
-        } else {
-            rebuildTap()
+    private func retarget(appPIDsReplaced: Bool) {
+        guard !over, let tap else { return }
+        switch tapChange(current: tapped, next: targets(), appPIDsReplaced: appPIDsReplaced) {
+        case .keep:
+            break
+        case .retarget(let objects):
+            if tap.update(processes: objects) { tapped = objects } else { rebuildTap() }
+        case .lost:
+            note("the call app has no audio process left to tap")
+            fail(.captureFailed)
         }
     }
 
@@ -204,6 +207,8 @@ final class Recorder {
     fileprivate func fail(_ reason: HelperFailure) {
         guard !over else { return }
         over = true
+        // No more audio reaches the analyzers from here on.
+        stopCapture()
         Task {
             await teardown()
             output.send(.failed(reason))

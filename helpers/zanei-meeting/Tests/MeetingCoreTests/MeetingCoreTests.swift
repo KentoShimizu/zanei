@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import MeetingCore
 import Testing
@@ -69,4 +70,35 @@ import Testing
     #expect(try Mode(arguments: ["session"]) == .session)
     #expect(throws: Mode.UsageError.self) { try Mode(arguments: ["status", "--locale"]) }
     #expect(throws: Mode.UsageError.self) { try Mode(arguments: ["record"]) }
+}
+
+@Test func failsWhenNewAppPIDsLeaveNothingToTap() {
+    let processes = [AudioProcessRef(object: 1, pid: 722), AudioProcessRef(object: 2, pid: 5124)]
+    let responsible: [Int32: Int32] = [722: 722, 5124: 722]
+    let running = tapTargets(appPIDs: [722], processes: processes, responsible: { responsible[$0] })
+    // The old processes keep running, but the recorder names no app process, or one that has no audio yet.
+    for pids: Set<Int32> in [[], [4242]] {
+        let next = tapTargets(appPIDs: pids, processes: processes, responsible: { responsible[$0] })
+        #expect(tapChange(current: running, next: next, appPIDsReplaced: true) == .lost)
+    }
+    // The app quitting empties the list too; the recorder ends that call.
+    #expect(tapChange(current: running, next: [], appPIDsReplaced: false) == .keep)
+    #expect(tapChange(current: running, next: [2, 1], appPIDsReplaced: false) == .keep)
+    #expect(tapChange(current: running, next: [1, 2, 3], appPIDsReplaced: false) == .retarget([1, 2, 3]))
+}
+
+/// A voice on the second channel only must not read as silence after the downmix.
+@Test func measuresSpeechOnAnyChannelOfTheConvertedAudio() throws {
+    let input = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: input, frameCapacity: 4_800))
+    buffer.frameLength = 4_800
+    let channels = try #require(buffer.floatChannelData)
+    for index in 0..<4_800 {
+        channels[0][index] = 0
+        channels[1][index] = 0.5 * sin(Float(index) * 2 * .pi * 440 / 48_000)
+    }
+    let analyzer = try #require(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16_000, channels: 1, interleaved: false))
+    let converted = try #require(AnalyzerConverter(format: analyzer).convert(buffer))
+    #expect(converted.frameLength > 0)
+    #expect(converted.peak > LoudnessLog.silencePeak)
 }

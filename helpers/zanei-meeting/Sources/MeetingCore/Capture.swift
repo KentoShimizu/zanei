@@ -21,6 +21,24 @@ public func tapTargets(
         .map(\.object)
 }
 
+/// What the running tap does when its targets are computed again.
+public enum TapChange: Equatable, Sendable {
+    case keep
+    case retarget([UInt32])
+    /// Nothing of the call is left to tap: the tap closes and the session fails.
+    case lost
+}
+
+/// `appPIDsReplaced` is true when the recorder named new app processes (`update_targets`),
+/// false when only the system's process list changed. New app pids with no audio process leave
+/// nothing of the call, while the old tap would keep recording processes that are no longer
+/// the call's. An app whose processes all ended has ended its call, which the recorder closes,
+/// so the tap is kept until then.
+public func tapChange(current: [UInt32], next: [UInt32], appPIDsReplaced: Bool) -> TapChange {
+    if next.isEmpty { return appPIDsReplaced ? .lost : .keep }
+    return Set(next) == Set(current) ? .keep : .retarget(next)
+}
+
 /// Places captured buffers on the analyzer's timeline. A process tap delivers nothing while
 /// the call is silent, so a buffer after a pause gets an explicit start time; buffers that
 /// follow on directly (within host-clock jitter) get none and stay contiguous.
