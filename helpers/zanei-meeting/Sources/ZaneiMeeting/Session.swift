@@ -18,92 +18,39 @@ final class Output: Sendable {
     }
 }
 
+/// Runs one session: the recorder's lines from stdin, the window and menu of a standalone
+/// session, and the capture. Returns the exit code.
 @available(macOS 26.0, *)
 @MainActor
-final class SessionController {
-    private let output = Output()
-    private let standalone: Bool
-    private var recorder: Recorder?
-    private var menu: RecordingMenu?
-    private var stopping: Task<Void, Never>?
-    /// The app the user was asked about, by the name the recorder gave.
-    private var askedApp: String?
-
-    init(standalone: Bool) {
-        self.standalone = standalone
-    }
-
-    func run() async -> Int32 {
+func runSession(standalone: Bool) async -> Int32 {
+    let output = Output()
+    let text = { (app: String) in UIText(app: app, preferredLanguages: Locale.preferredLanguages) }
+    let loop = SessionLoop(standalone: standalone, effects: SessionEffects(
+        send: output.send,
+        ask: { app, answered in
+            let window = ConsentWindow(text(app), answered: answered)
+            return { window.close() }
+        },
+        start: { pids, locale in
+            let recorder = try await Recorder(pids: pids, locale: locale, output: output)
+            return Recording(updateTargets: recorder.updateTargets, stop: { await recorder.stop() })
+        },
+        showRecording: { pids, asked, stop in
+            let app = asked ?? pids.lazy.compactMap { NSRunningApplication(processIdentifier: $0)?.localizedName }.first ?? "?"
+            let menu = RecordingMenu(text(app), stopped: stop)
+            return { menu.remove() }
+        },
+        note: note))
+    let input = loop.input
+    Task.detached {
         do {
-            for try await line in FileHandle.standardInput.bytes.lines {
-                if let code = await handle(line) { return code }
-            }
+            for try await line in FileHandle.standardInput.bytes.lines { input.yield(.line(line)) }
         } catch {
             note("reading stdin failed: \(error)")
         }
-        // stdin closed: the recorder is gone. The audio dies with this process.
-        return 0
+        input.yield(.inputClosed)
     }
-
-    /// The exit code once the session is over.
-    private func handle(_ line: String) async -> Int32? {
-        let command: HelperCommand
-        do { command = try HelperCommand(line: line) } catch {
-            note("ignored an invalid command line: \(error)")
-            return nil
-        }
-        switch command {
-        case .ask(let app) where standalone:
-            askedApp = app
-            output.send(.consent(await ConsentWindow.ask(text(app))))
-        case .ask:
-            // With a host, the host asks; this session has no window to ask in.
-            note("declined an ask in a session with a host")
-            output.send(.consent(.declined))
-        case .start(_, let pids, let locale) where recorder == nil:
-            do {
-                recorder = try await Recorder(pids: pids, locale: locale, output: output)
-            } catch {
-                output.send(.failed(error as? HelperFailure ?? .captureFailed))
-                return 1
-            }
-            if standalone {
-                // A recording without the user knowing does not happen: the menu shows it, and
-                // stopping there is the user's stop.
-                let app = askedApp ?? pids.lazy.compactMap { NSRunningApplication(processIdentifier: $0)?.localizedName }.first ?? "?"
-                menu = RecordingMenu(text(app)) { [weak self] in
-                    Task { await self?.stop() }
-                }
-            }
-            output.send(.recording)
-        case .start:
-            note("ignored a second start")
-        case .updateTargets(let pids):
-            recorder?.updateTargets(pids)
-        case .stop:
-            await stop()
-        }
-        return nil
-    }
-
-    /// Sends the last segments and `stopped`, then exits: asked by the recorder, or the user's
-    /// own stop in the menu. Whichever comes second waits for the first.
-    private func stop() async -> Never {
-        if stopping == nil {
-            stopping = Task {
-                menu?.remove()
-                await recorder?.stop()
-                output.send(.stopped)
-                exit(0)
-            }
-        }
-        await stopping?.value
-        exit(0)
-    }
-
-    private func text(_ app: String) -> UIText {
-        UIText(app: app, preferredLanguages: Locale.preferredLanguages)
-    }
+    return await loop.run()
 }
 
 @available(macOS 26.0, *)

@@ -40,12 +40,7 @@ struct ZaneiMeeting {
             switch mode {
             case .status(let locale): print(await status(locale).line)
             case .prepare(let locale): exit(await prepare(locale))
-            case .session(let standalone):
-                // The menu's Stop reaches the controller weakly: it lives as long as the session.
-                let controller = SessionController(standalone: standalone)
-                let code = await controller.run()
-                withExtendedLifetime(controller) {}
-                exit(code)
+            case .session(let standalone): exit(await runSession(standalone: standalone))
             }
             exit(0)
         }

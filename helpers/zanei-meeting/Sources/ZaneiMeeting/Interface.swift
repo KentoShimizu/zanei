@@ -10,22 +10,12 @@ import MeetingCore
 final class ConsentWindow: NSObject {
     private let panel = NSPanel(
         contentRect: .zero, styleMask: [.titled, .nonactivatingPanel, .utilityWindow], backing: .buffered, defer: true)
-    private var answer: CheckedContinuation<ConsentDecision, Never>?
+    private var answered: (@MainActor (ConsentDecision) -> Void)?
 
-    /// Shows the window and waits for the user's answer. Unanswered, it stays until the recorder
-    /// gives up on the call and closes the session, which ends this process.
-    static func ask(_ text: UIText) async -> ConsentDecision {
-        let window = ConsentWindow(text)
-        let decision = await withCheckedContinuation { continuation in
-            window.answer = continuation
-            window.show(text)
-        }
-        // The buttons hold their target weakly: the window lives until it is answered.
-        withExtendedLifetime(window) {}
-        return decision
-    }
-
-    private init(_ text: UIText) {
+    /// Shows the window; `answered` gets the user's answer once. The buttons hold their target
+    /// weakly, so the caller keeps the window until it is answered or closed.
+    init(_ text: UIText, answered: @escaping @MainActor (ConsentDecision) -> Void) {
+        self.answered = answered
         super.init()
         let question = NSTextField(labelWithString: text.question)
         question.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
@@ -46,6 +36,7 @@ final class ConsentWindow: NSObject {
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        show(text)
     }
 
     private func show(_ text: UIText) {
@@ -65,9 +56,15 @@ final class ConsentWindow: NSObject {
     @objc private func accept() { finish(.accepted) }
 
     private func finish(_ decision: ConsentDecision) {
+        let answered = answered
+        close()
+        answered?(decision)
+    }
+
+    /// Closes the window, answered or not.
+    func close() {
+        answered = nil
         panel.orderOut(nil)
-        answer?.resume(returning: decision)
-        answer = nil
     }
 }
 
@@ -99,6 +96,8 @@ final class RecordingMenu: NSObject {
     }
 
     func remove() {
+        guard item.isVisible else { return }
+        item.isVisible = false
         NSStatusBar.system.removeStatusItem(item)
     }
 }
