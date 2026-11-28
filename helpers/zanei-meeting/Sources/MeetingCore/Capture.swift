@@ -90,17 +90,21 @@ public struct LoudnessLog: Sendable {
 public enum Mode: Equatable, Sendable {
     case status(locale: String?)
     case prepare(locale: String?)
-    case session
+    /// `standalone`: the recorder runs without a host, so this helper asks for consent and
+    /// shows the recording in the menu bar; with a host, the host shows both.
+    case session(standalone: Bool)
 
     public struct UsageError: Error, CustomStringConvertible {
-        public let description = "usage: zanei-meeting status [--locale <LOCALE>] | prepare [--locale <LOCALE>] | session"
+        public let description = "usage: zanei-meeting status [--locale <LOCALE>] | prepare [--locale <LOCALE>] | session [--standalone]"
     }
 
     /// Parses the arguments after the executable name.
     public init(arguments: [String]) throws {
         switch arguments.first {
         case "session" where arguments.count == 1:
-            self = .session
+            self = .session(standalone: false)
+        case "session" where arguments == ["session", "--standalone"]:
+            self = .session(standalone: true)
         case let command? where command == "status" || command == "prepare":
             let rest = Array(arguments.dropFirst())
             let locale: String?

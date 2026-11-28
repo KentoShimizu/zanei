@@ -1,6 +1,7 @@
 // `zanei-meeting session`: one call's transcription, driven by the recorder over stdin and
 // stdout. Audio exists only in memory between the capture callbacks and the analyzers; nothing
 // is written to disk, so a crash or kill leaves no audio behind.
+import AppKit
 import AVFoundation
 import CoreAudio
 import MeetingCore
@@ -17,18 +18,20 @@ final class Output: Sendable {
     }
 }
 
-/// Asks the user whether to transcribe the call in `app`. The standalone consent window does not
-/// exist yet, so a recorder without a host transcribes no call.
-@MainActor
-func askConsent(app: String) async -> ConsentDecision {
-    .declined
-}
-
 @available(macOS 26.0, *)
 @MainActor
 final class SessionController {
     private let output = Output()
+    private let standalone: Bool
     private var recorder: Recorder?
+    private var menu: RecordingMenu?
+    private var stopping: Task<Void, Never>?
+    /// The app the user was asked about, by the name the recorder gave.
+    private var askedApp: String?
+
+    init(standalone: Bool) {
+        self.standalone = standalone
+    }
 
     func run() async -> Int32 {
         do {
@@ -50,26 +53,56 @@ final class SessionController {
             return nil
         }
         switch command {
-        case .ask(let app):
-            output.send(.consent(await askConsent(app: app)))
+        case .ask(let app) where standalone:
+            askedApp = app
+            output.send(.consent(await ConsentWindow.ask(text(app))))
+        case .ask:
+            // With a host, the host asks; this session has no window to ask in.
+            note("declined an ask in a session with a host")
+            output.send(.consent(.declined))
         case .start(_, let pids, let locale) where recorder == nil:
             do {
                 recorder = try await Recorder(pids: pids, locale: locale, output: output)
-                output.send(.recording)
             } catch {
                 output.send(.failed(error as? HelperFailure ?? .captureFailed))
                 return 1
             }
+            if standalone {
+                // A recording without the user knowing does not happen: the menu shows it, and
+                // stopping there is the user's stop.
+                let app = askedApp ?? pids.lazy.compactMap { NSRunningApplication(processIdentifier: $0)?.localizedName }.first ?? "?"
+                menu = RecordingMenu(text(app)) { [weak self] in
+                    Task { await self?.stop() }
+                }
+            }
+            output.send(.recording)
         case .start:
             note("ignored a second start")
         case .updateTargets(let pids):
             recorder?.updateTargets(pids)
         case .stop:
-            await recorder?.stop()
-            output.send(.stopped)
-            return 0
+            await stop()
         }
         return nil
+    }
+
+    /// Sends the last segments and `stopped`, then exits: asked by the recorder, or the user's
+    /// own stop in the menu. Whichever comes second waits for the first.
+    private func stop() async -> Never {
+        if stopping == nil {
+            stopping = Task {
+                menu?.remove()
+                await recorder?.stop()
+                output.send(.stopped)
+                exit(0)
+            }
+        }
+        await stopping?.value
+        exit(0)
+    }
+
+    private func text(_ app: String) -> UIText {
+        UIText(app: app, preferredLanguages: Locale.preferredLanguages)
     }
 }
 
