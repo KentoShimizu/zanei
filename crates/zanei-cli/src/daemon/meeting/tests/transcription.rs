@@ -1,4 +1,11 @@
-use std::fs;
+use std::{
+    fs,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 use serde_json::{Value, json};
 use zanei_core::{
@@ -6,9 +13,10 @@ use zanei_core::{
     config::Config,
     meeting::{MeetingRequest, MeetingState},
     schema::EventData,
+    store::DaemonState,
 };
 
-use super::{Harness, READY, RECORDING, ZOOM, start};
+use super::{super::super::pipeline::Pipeline, Harness, READY, RECORDING, ZOOM, start};
 
 /// A call offered at 0 s and accepted, with the host lines until one of type `until`.
 fn recording(on_start: Option<&str>, until: &str) -> (Harness, Value, Vec<Value>) {
@@ -167,5 +175,39 @@ fn a_call_whose_start_the_pipeline_cannot_take_records_nothing_more() {
         harness.meeting.dropped(),
         1,
         "only the start was offered to the pipeline"
+    );
+}
+
+#[test]
+fn a_pause_stops_transcription_while_a_failing_store_holds_the_flush() {
+    let (mut harness, _, _) = recording(None, "recording");
+    let healthy = Arc::new(AtomicBool::new(false));
+    let pipeline =
+        Pipeline::failing_store(&Config::default(), Arc::clone(&healthy)).expect("pipeline");
+    pipeline
+        .heartbeat(DaemonState::default())
+        .expect("a write that fails");
+    while pipeline.store_health().expect("health").accepts_intake() {
+        std::thread::yield_now();
+    }
+
+    harness.meeting.set_paused(true, Instant::now());
+    let mut stopped = Vec::new();
+    pipeline
+        .flush_while(|| {
+            harness.meeting.tick(Instant::now());
+            stopped.extend(harness.lines());
+            if !stopped.is_empty() && !healthy.swap(true, Ordering::Relaxed) {
+                let later = Instant::now() + std::time::Duration::from_secs(60);
+                pipeline.retry_store_at(later).expect("recover the store");
+            }
+        })
+        .expect("flush after the store recovers");
+
+    assert_eq!(stopped[0]["reason"], "paused", "{stopped:?}");
+    assert!(
+        harness
+            .sent()
+            .contains(&"transcript.stop Paused".to_owned())
     );
 }

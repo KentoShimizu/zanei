@@ -36,6 +36,8 @@ use worker::{Control, Destination, Worker};
 
 pub(crate) type SharedStoreWriter = Arc<Mutex<StoreWriter>>;
 
+const FLUSH_WAIT_SLICE: Duration = Duration::from_millis(100);
+
 pub(crate) struct Pipeline {
     raw_sender: SyncSender<RawEvent>,
     control_sender: mpsc::Sender<Control>,
@@ -151,6 +153,15 @@ impl Pipeline {
         )
     }
 
+    /// A store pipeline whose writes fail until `healthy` is set.
+    #[cfg(test)]
+    pub(crate) fn failing_store(
+        config: &Config,
+        healthy: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Self, DaemonError> {
+        Self::store_with_persistence(config, Box::new(FailingStore(healthy)))
+    }
+
     #[cfg(test)]
     pub(super) fn panicking_store(config: &Config) -> Result<Self, DaemonError> {
         Self::store_with_persistence(config, Box::new(PanickingStore))
@@ -168,14 +179,25 @@ impl Pipeline {
             })
     }
 
+    #[cfg(test)]
     pub(crate) fn flush(&self) -> Result<(), DaemonError> {
+        self.flush_while(|| {})
+    }
+
+    /// Flushes, calling `wait` about every 100 ms until the store has taken everything: a
+    /// failing store holds a flush until it recovers, and `wait` keeps the caller's deadlines,
+    /// such as the stop of a transcription that a pause has begun.
+    pub(crate) fn flush_while(&self, mut wait: impl FnMut()) -> Result<(), DaemonError> {
         let (acknowledge, acknowledged) = mpsc::sync_channel(0);
-        self.control_sender
-            .send(Control::Flush(acknowledge))
-            .map_err(|_| DaemonError::PipelineControl { operation: "flush" })?;
-        acknowledged
-            .recv()
-            .map_err(|_| DaemonError::PipelineControl { operation: "flush" })
+        let failed = || DaemonError::PipelineControl { operation: "flush" };
+        (self.control_sender.send(Control::Flush(acknowledge))).map_err(|_| failed())?;
+        loop {
+            match acknowledged.recv_timeout(FLUSH_WAIT_SLICE) {
+                Ok(()) => return Ok(()),
+                Err(mpsc::RecvTimeoutError::Timeout) => wait(),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(failed()),
+            }
+        }
     }
 
     pub(crate) fn replace_filter(&self, filter_config: &FilterConfig) -> Result<(), DaemonError> {
@@ -220,7 +242,7 @@ impl Pipeline {
     }
 
     #[cfg(test)]
-    fn retry_store_at(&self, now: Instant) -> Result<(), DaemonError> {
+    pub(crate) fn retry_store_at(&self, now: Instant) -> Result<(), DaemonError> {
         self.control_sender
             .send(Control::RetryAt(now))
             .map_err(|_| DaemonError::PipelineControl {
@@ -239,6 +261,19 @@ impl Pipeline {
             .map_err(|_| DaemonError::SynchronizationPoisoned {
                 name: "pipeline degradation state",
             })
+    }
+}
+
+#[cfg(test)]
+struct FailingStore(Arc<std::sync::atomic::AtomicBool>);
+
+#[cfg(test)]
+impl StorePersistence for FailingStore {
+    fn persist(&mut self, events: &[Event], _: Option<&DaemonState>) -> Result<usize, String> {
+        let healthy = self.0.load(Ordering::Relaxed);
+        healthy
+            .then_some(events.len())
+            .ok_or_else(|| "disk full".to_owned())
     }
 }
 

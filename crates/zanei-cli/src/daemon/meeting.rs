@@ -234,6 +234,12 @@ impl Meeting {
         }
     }
 
+    /// Flushes `pipeline` while transcription goes on: a stop a pause began still reaches the
+    /// helper and its deadline while a failing store holds the flush.
+    pub(crate) fn flush(&mut self, pipeline: &Pipeline) -> Result<(), DaemonError> {
+        pipeline.flush_while(|| self.tick(Instant::now()))
+    }
+
     /// Handles the queued `zanei meeting` requests, taken out under the store lock and handled
     /// after it, since a request can run the helper.
     pub(crate) fn serve(&mut self, writer: &SharedStoreWriter) -> Result<(), DaemonError> {
