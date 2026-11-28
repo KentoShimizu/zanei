@@ -39,11 +39,13 @@ const MEET: &str = "https://meet.google.com/abc";
 const RECORDING: &str = r#"{"type":"recording"}"#;
 const SEGMENT: &str =
     r#"{"type":"segment","side":"others","start_host_time":1,"end_host_time":2,"text":"hello"}"#;
-/// The fake helper; the session logs every command it gets to `commands`.
-const HELPER: &str = r#"case "$1" in
-status) cat status ;;
-prepare) . ./on_prepare ;;
-session) echo "$*" >> sessions
+/// The fake helper; the session logs every command it gets to `commands`. It takes only the
+/// arguments `Mode(arguments:)` in `helpers/zanei-meeting/Sources/MeetingCore/Capture.swift`
+/// takes; any other is a usage error there, so here it fails and is logged to `usage_errors`.
+const HELPER: &str = r#"case "$*" in
+status|"status --locale "?*) cat status ;;
+prepare|"prepare --locale "?*) . ./on_prepare ;;
+session|"session --standalone") echo "$*" >> sessions
   while read -r line; do
   echo "$line" >> commands
   case "$line" in
@@ -52,6 +54,7 @@ session) echo "$*" >> sessions
     *'"type":"stop"'*) . ./on_stop ;;
   esac
 done ;;
+*) echo "$*" >> usage_errors; exit 64 ;;
 esac
 "#;
 

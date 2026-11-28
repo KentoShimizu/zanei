@@ -326,6 +326,22 @@ fn only_a_recorder_without_a_host_runs_its_sessions_standalone() {
 }
 
 #[test]
+fn the_helper_is_run_only_with_arguments_it_accepts() {
+    let config = "[capture]\nsources = [\"transcript\"]\n[meeting]\nlocale = \"en-US\"";
+    let config = Config::from_toml(config).expect("config");
+    let mut harness = Harness::with(&config, Some(super::NO_MICROPHONE), false);
+    harness.write("on_prepare", "touch prepared");
+    harness.meeting.prepare_missing();
+    if let Some(child) = harness.meeting.preparing.as_mut() {
+        child.wait().expect("prepare exits");
+    }
+    let directory = harness.directory.path();
+    assert!(directory.join("prepared").exists(), "prepare --locale");
+    let errors = fs::read_to_string(directory.join("usage_errors")).unwrap_or_default();
+    assert_eq!(errors, "", "status and prepare arguments");
+}
+
+#[test]
 fn prepare_rereads_the_status_the_helper_leaves() {
     let mut harness = Harness::new(Some(super::NO_MICROPHONE));
     harness
