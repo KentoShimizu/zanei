@@ -3,11 +3,7 @@ title: CLI reference
 description: Every zanei command, flag, shared convention, and exit code.
 ---
 
-All functionality lives in a single binary, `zanei`: daemon control, permission diagnostics, data retrieval, filter management, agent setup, and the MCP server. The CLI and the [MCP server](/reference/mcp) are thin wrappers over the same core and store, and share the conventions on this page.
-
-- Signed, notarized single Rust binary; no external runtime.
-- Strictly local: the CLI performs no network egress of any kind.
-- Apart from the destructive operation (`purge`), commands have minimal side effects and are safe for agents to call.
+The `zanei` command starts and stops recording, diagnoses permissions, reads recorded data, manages filters, sets up agents, and runs the MCP server. The CLI and the [MCP server](/reference/mcp) read the same store and share the conventions on this page. The CLI never connects to the network.
 
 ## Commands at a glance
 
@@ -21,7 +17,7 @@ All functionality lives in a single binary, `zanei`: daemon control, permission 
 | [`meeting`](#meeting) | Start, stop, or prepare transcription of a call |
 | [`record`](#record) | Foreground capture to stdout/file (debug & piping) |
 | [`query`](#query) | Retrieve raw events with filters |
-| [`timeline`](#timeline) | LLM-ready, token-budgeted timeline |
+| [`timeline`](#timeline) | Timeline that fits a token budget |
 | [`export`](#export) | Bulk dump of raw events |
 | [`purge`](#purge) | Manually delete stored events (destructive) |
 | [`apps`](#apps) | List apps available for filter selection |
@@ -75,15 +71,11 @@ Commands with a `--format` option support these values:
 | --- | --- | --- |
 | `jsonl` | `query`, `export`, `record` | One raw event per line (machine-readable) |
 | `json` | `query`, `export`, `timeline` | Single JSON document. `query` and `export` are event arrays; `timeline` is the structured timeline object |
-| `md` | `timeline` | LLM-ready Markdown (default) |
+| `md` | `timeline` | Markdown (default) |
 | `table` | `query` | Human-readable table |
 | `sqlite` | `export` | Plaintext SQLite snapshot of the store for the range; requires `--out` |
 
-Diagnostic/state commands use a separate fixed-output convention:
-
-| Commands | Machine-readable output | Without `--json` |
-| --- | --- | --- |
-| `status`, `doctor` | Global `--json` only; these commands do not accept `--format` | Fixed human-readable output |
+`status` and `doctor` do not accept `--format`. Select their machine-readable output with the global `--json`; without it they print fixed human-readable output.
 
 ### Exit codes
 
@@ -110,7 +102,7 @@ zanei doctor --json     # machine-readable, for agents
 | Flag | Description |
 | --- | --- |
 | `--fix` | Interactively open each missing permission's System Settings pane |
-| `--json` | Machine-readable output |
+| `--json` | Machine-readable output (the global option) |
 
 `--fix` handles missing permissions one pane at a time. Before opening the next pane, it waits for
 Return; the final pane does not add another wait. Combining `--json --fix` does not disable this
@@ -167,7 +159,7 @@ missing, and copies and reveals the same `Zanei.app` target as for Input Monitor
 
 Capability `state` values are `available` / `action_required` / `deferred`; `capture_screen` can also be `unavailable`. The nested macOS `detail` preserves the native permission name and `granted` / `denied` / `not_determined` status, and owns the relevant System Settings URL and optional target bundle ID. `reported_by_recorder` is `true` when the result came from a fresh recorder heartbeat. Without one, `doctor` probes from its own process, sets this field to `false`, and the human output notes that the recorder must be started to see its own permissions.
 
-`capture_screen` is the optional Screen Recording permission for the text-recognition fallback of content snapshots. Only the recorder reports it, while `capture.content_snapshot` is on; below macOS 14 its state is `unavailable`. It always has `required: false` and never affects `ok` or the exit code. A local probe would check the terminal's permission rather than the recorder's, so when the recorder has not reported it, including without a fresh recorder heartbeat, `doctor` omits it and the human output shows the fallback state as unknown. Human-readable output marks Screen Recording as optional and states the fallback state, for example `OCR fallback off: Screen Recording not granted` or `OCR fallback unavailable: requires macOS 14`.
+`capture_screen` is the optional Screen Recording permission for the text-recognition fallback of content snapshots. Only the recorder reports it, while `capture.content_snapshot` is on; below macOS 14 its state is `unavailable`. It always has `required: false` and never affects `ok` or the exit code. A local probe would check the terminal's permission, so when the recorder has not reported it, including without a fresh recorder heartbeat, `doctor` omits it and the human output shows the fallback state as unknown. Human-readable output marks Screen Recording as optional and states the fallback state, for example `OCR fallback off: Screen Recording not granted` or `OCR fallback unavailable: requires macOS 14`.
 
 `store_key` reports where the store's encryption key is. `state` is `key_store` (the key was found; `detail` names the place, either the login Keychain or the `ZANEI_STORE_KEY_FILE` development override), `not_needed` (the store is missing, plaintext, or not recognized), `missing` (the store is encrypted but there is no key), `mismatch` (the key does not decrypt this store), `key_store_locked` or `key_store_denied` (`detail` carries the platform's advice, for example that the login Keychain is locked), or `unavailable`; `detail` is present only when there is more to report. Human-readable output adds a `Store key: ...` line after the permission table. `doctor` does not fail when the store is locked: it reports the key state and probes permissions from its own process instead.
 
@@ -209,8 +201,8 @@ Control characters in human-readable component names, reasons, and status errors
 Human-readable output always ends with the next action. When a required permission is denied, it
 walks through granting it: run `zanei start` so the recorder asks macOS for the permission, then
 follow the dialog and System Settings guidance. Accessibility adds the bundled app as `Zanei`, but
-Input Monitoring may omit the row even after the dialog grant takes effect. After restarting, the
-recorder-reported `doctor` result, not the list, is authoritative. The manual `+` walkthrough
+Input Monitoring may omit the row even after the dialog grant takes effect. After restarting, trust
+the `doctor` result that the recorder reports. The manual `+` walkthrough
 copies the `Zanei.app` root when running from a bundle and the executable path when running as a raw
 binary; use Command-Shift-G (or a single `~`) to select that path. A manually added bundle entry
 persists. See the [permissions guide](/guides/permissions) for the complete setup and removal flow.
@@ -221,9 +213,6 @@ build also produces a warning that rebuilding will reset granted permissions.
 ## `start`
 
 Registers Zanei with launchd and starts background recording.
-If an agent is already registered, Zanei waits up to 10 seconds for launchd to finish unregistering it before registering the agent again.
-For background starts, Zanei first waits for the daemon to report that it is alive. The daemon must take the store within 10 seconds. While it opens the store, which on the first start after an upgrade can include migrating a large store, `start` keeps waiting for up to 3 minutes after registering it; after 10 seconds it prints `Waiting for the recorder to finish opening the store; the first start after an upgrade can take a while...` once to stderr unless `--quiet` is set. If the daemon does not take the store, is still opening it after 3 minutes, or exits before it reports that it is alive, `start` fails with code 1 and the daemon remains registered with launchd. Once the daemon is alive, the permission check described below may take up to another 20 seconds.
-At recorder startup, required missing Accessibility and Input Monitoring permissions are requested once. While content snapshots are on, the optional Screen Recording permission is then requested once if it is not granted; it never affects the exit code (see the [permissions guide](/guides/permissions#screen-recording)). Automation remains deferred until the first real Apple Event to Chrome.
 
 ```bash
 zanei start              # start background recording
@@ -235,7 +224,69 @@ zanei start --paused     # start with recording suspended until `zanei resume`
 | --- | --- |
 | `--foreground` | Don't daemonize; run in the foreground |
 | `--paused` | Bring the recorder up with recording suspended; lift it with [`resume`](#resume) |
+| `--exit-on-stdin-eof` | Requires `--foreground`. Exit when the parent process closes stdin; stdin must not be a terminal |
 | `--host-events` | Requires `--foreground`. The parent process (the host) offers detected calls for transcription instead of Zanei, from the [host events](#host-events) the recorder writes to stdout |
+
+### Waiting for the recorder
+
+If an agent is already registered, Zanei waits up to 10 seconds for launchd to finish unregistering it before registering the agent again.
+
+For background starts, Zanei first waits for the daemon to report that it is alive. The daemon must take the store within 10 seconds. While it opens the store, `start` keeps waiting for up to 3 minutes after registering it, because the first start after an upgrade can include migrating a large store. After 10 seconds it prints `Waiting for the recorder to finish opening the store; the first start after an upgrade can take a while...` once to stderr unless `--quiet` is set.
+
+`start` fails with **code 1**, and the daemon remains registered with launchd, when:
+
+- the daemon does not take the store,
+- it is still opening the store after 3 minutes, or
+- it exits before it reports that it is alive.
+
+Once the daemon is alive, the permission check below may take up to another 20 seconds.
+
+### Permission check
+
+At recorder startup, required missing Accessibility and Input Monitoring permissions are requested once. While content snapshots are on, the optional Screen Recording permission is then requested once if it is not granted; it never affects the exit code (see the [permissions guide](/guides/permissions#screen-recording)). Automation remains deferred until the first real Apple Event to Chrome. `--foreground` makes the same requests from the foreground process.
+
+After the recorder reports that it is alive, background `start` rereads the recorder's permission snapshot once per second for up to 20 seconds while it remains pending. At the 5-second mark, it prints `Waiting for the recorder's permission check...` once to stderr unless `--quiet` is set.
+
+- If all required permissions are granted, `start` prints the normal success message and, when eligible, asks the `capture.text_content` question below.
+- If required permissions are missing, `start` prints the same granting guidance as `doctor` and exits with **code 3**.
+- Only when the snapshot is still pending after 20 seconds does `start` report that the recorder is waiting for the macOS permission dialogs. It notes that dialogs may take a moment to appear and advises running `zanei doctor --fix` if none are visible, then exits with **code 0** because the recorder is alive.
+
+In every case the recorder keeps running. After granting permissions, run `zanei stop && zanei start` and confirm with `zanei doctor`.
+
+### Text content question
+
+When `capture.text_content` is not explicitly present in `config.toml`, the first successful interactive background `start` for which the recorder has reported all required permissions as granted asks:
+
+```text
+Record typed text and clipboard contents too? They stay in the local store like everything else (48-hour retention), password fields are always excluded, and Chrome Incognito text is never captured. You can change this anytime: zanei config set capture.text_content <true|false>  [y/N]
+```
+
+Before bootstrapping, `start` uses the persisted last-known recorder permission report. If that report does not cause the question, `start` bootstraps the recorder, waits for it to become alive, and checks the current recorder report. The CLI process's local permission probe is never used for this decision because it would check the terminal's TCC permissions.
+
+Only `y` or `Y` enables capture; Enter, any other answer, EOF, or a read error selects `false`. Zanei saves the explicit value through the same path as `config set`, preserves the rest of the file, and prints `Text content will be recorded.` or `Text content stays off.`. If the question was asked after bootstrap, a `y` answer also prints `Restarting the recorder to apply text content capture...` and restarts the recorder with stop and start. A false answer needs no restart because it preserves the recorder's default-off behavior. Because either answer writes the key, the question is not repeated.
+
+Immediately after this question is answered, `start` prints the following separate opt-in guidance exactly. It does not ask a content-snapshot y/N question:
+
+```text
+Content snapshots (text shown in apps you choose) are a separate opt-in. Choose the apps first
+(zanei filter content-snapshot only-app add <APP>, or exclude-app), then enable it with
+zanei config set capture.content_snapshot true.
+```
+
+If `capture.text_content` was already explicit and the question is not shown, this guidance is not shown either. The `CONTENT SNAPSHOT` line of `status` shows how to enable it at any time.
+
+The question is not shown in these cases. The setting stays undecided, and `start` keeps the existing opt-in guidance.
+
+- `--foreground`, `--quiet`, or `--json` is set.
+- stdin or stderr is not a terminal.
+- Permissions are missing, or their state cannot be determined.
+- The key is already explicitly `true` or `false`.
+
+### Store key
+
+On its first start, the recorder generates the store's encryption key and saves it in your login Keychain as "Zanei store key". A plaintext store written by 0.2.x or earlier is not rewritten: the recorder renames it to `store.sqlite.plaintext-<timestamp>`, starts a fresh encrypted store, and reads keep returning the old events alongside the new ones until they age out of retention (see the [FAQ](/faq#what-happens-to-my-data-after-upgrading)). The recorder never shows Keychain dialogs: if the login Keychain is locked, `start` fails with `store is locked: your login Keychain is locked; unlock it (for example by opening Keychain Access) and try again`.
+
+### Starting paused
 
 `--paused` records the pause in the store before the recorder process exists, so there is no
 window between the start and a later [`pause`](#pause) in which events are captured. The recorder
@@ -245,10 +296,19 @@ they do not exist yet.
 
 The store is the only source of truth for the pause: `--paused` is not remembered by the launch
 agent, so a recorder launchd restarts after a crash honors whatever the store says at that moment,
-and [`resume`](#resume) lifts a `--paused` pause like any other. The request is indefinite — the
-strictest pause `pause` can make — so a pause already in the store is never weakened by it.
+and [`resume`](#resume) lifts a `--paused` pause like any other. The request is an indefinite pause,
+the strictest one `pause` can make, so a pause already in the store is never weakened by it.
 `--paused` fails with **code 1** when another recorder already owns the store, without changing
 that recorder's pause state.
+
+### One recorder per store
+
+Only one recorder can own a store at a time. A second foreground or launchd recorder for the same
+store exits with code 1 and reports the PID of the current owner.
+
+After a background start succeeds, the confirmation states that Zanei is registered as a
+launchd background item. A macOS notification or an entry under **Login Items & Extensions** is
+expected behavior.
 
 ### Host events
 
@@ -276,43 +336,10 @@ without microphone use, or the app quit), `paused`, or `excluded` the call is ov
 `transcript.stop` reason, and the call is then not offered or recorded again. Calls end with the
 recorder.
 
-After the recorder reports that it is alive, background `start` rereads the recorder's permission snapshot once per second for up to 20 seconds while it remains pending. At the 5-second mark, it prints `Waiting for the recorder's permission check...` once to stderr unless `--quiet` is set. If the snapshot becomes available with all required permissions granted, `start` prints the normal success message and, when eligible, asks the `capture.text_content` opt-in question. If it reports missing required permissions, `start` prints the same granting guidance as `doctor` and exits with **code 3**. Only when the snapshot is still pending after 20 seconds does `start` report that the recorder is still waiting for the macOS permission dialogs. It notes that dialogs may take a moment to appear and advises running `zanei doctor --fix` if none are visible, then exits with **code 0** because the recorder is alive. The recorder remains running; after granting permissions, run `zanei stop && zanei start` and confirm with `zanei doctor`. `--foreground` runs the same recorder startup request logic in the foreground process.
-
-When `capture.text_content` is not explicitly present in `config.toml`, the first successful interactive background `start` for which the recorder has reported all required permissions as granted asks:
-
-```text
-Record typed text and clipboard contents too? They stay in the local store like everything else (48-hour retention), password fields are always excluded, and Chrome Incognito text is never captured. You can change this anytime: zanei config set capture.text_content <true|false>  [y/N]
-```
-
-Before bootstrapping, `start` uses the persisted last-known recorder permission report. If that report does not cause the question, `start` bootstraps the recorder, waits for it to become alive, and checks the current recorder report. The CLI process's local permission probe is never used for this decision because it reflects the terminal's TCC identity rather than the recorder's.
-
-Only `y` or `Y` enables capture; Enter, any other answer, EOF, or a read error selects `false`. Zanei saves the explicit value through the same path as `config set`, preserves the rest of the file, and prints `Text content will be recorded.` or `Text content stays off.`. If the question was asked after bootstrap, a `y` answer also prints `Restarting the recorder to apply text content capture...` and restarts through the canonical stop-then-start path. A false answer needs no restart because it preserves the recorder's default-off behavior. Because either answer writes the key, the question is not repeated.
-
-Immediately after this question is answered, `start` prints the following separate opt-in guidance exactly. It does not ask a content-snapshot y/N question:
-
-```text
-Content snapshots (text shown in apps you choose) are a separate opt-in. Choose the apps first
-(zanei filter content-snapshot only-app add <APP>, or exclude-app), then enable it with
-zanei config set capture.content_snapshot true.
-```
-
-If `capture.text_content` was already explicit and the question is not shown, this guidance is not shown either. The permanent entry point is the `CONTENT SNAPSHOT` status line.
-
-The question is not shown by `--foreground`, with non-TTY stdin or stderr, with `--quiet` or `--json`, while permissions are missing, or when permission state cannot be determined. A skipped start leaves the setting undecided and keeps the existing opt-in guidance. If the key is already explicitly `true` or `false`, `start` does not ask.
-
-On its first start, the recorder generates the store's encryption key and saves it in your login Keychain as "Zanei store key". A plaintext store written by 0.2.x or earlier is not rewritten: the recorder renames it to `store.sqlite.plaintext-<timestamp>`, starts a fresh encrypted store, and reads keep returning the old events alongside the new ones until they age out of retention (see the [FAQ](/faq#what-happens-to-my-data-after-upgrading)). The recorder never shows Keychain dialogs: if the login Keychain is locked, `start` fails with `store is locked: your login Keychain is locked; unlock it (for example by opening Keychain Access) and try again`.
-
-Only one recorder can own a store at a time. A second foreground or launchd recorder for the same
-store exits with code 1 and reports the PID of the current owner.
-
-After a background start succeeds, the confirmation states that Zanei is registered as a
-launchd background item. A macOS notification or an entry under **Login Items & Extensions** is
-expected behavior.
-
 ## `stop`
 
 Stops the recorder instance that owns the selected store. A launchd recorder is unregistered; a
-foreground recorder receives `SIGTERM`. **Not destructive**: stored data is kept. Exits with
+foreground recorder receives `SIGTERM`. Stored data is kept. Exits with
 **code 4** if there is no recorder to stop.
 
 Stopping uses two bounded stages in order: it waits up to 10 seconds for the selected store owner
@@ -419,7 +446,7 @@ The JSON object always has the following fields. `integer` values are non-negati
 | `meeting` | object \| null | Call transcription from a fresh heartbeat whose instance matches the current owner; null otherwise, and when that recorder does not report it. `availability` is `"available"`, `{"action_required": [...]}` with `microphone`, `audio_capture`, or `speech_model` (fixed by [`meeting prepare`](#meeting)), or `{"unavailable": <reason>}` with `os_too_old`, `no_apple_silicon`, `locale_unsupported`, `source_off`, or `helper_unavailable` (the `zanei-meeting` helper is not next to the recorder or does not report its status). `state` is `"idle"`, `{"awaiting_consent": {call_id, app, expires_at}}`, or `{"recording": {call_id, app, started_at}}`, where `app` is `{name, bundle_id}`. Not part of `permissions_ok` |
 | `permissions_ok` | boolean | Available permission snapshot from a fresh heartbeat whose instance matches the current owner; otherwise, including when the snapshot is absent or the heartbeat is stale, future, or missing, a local probe. Never null |
 
-Human-readable output is a fixed set of lines rather than a table selected with `--format`:
+Human-readable output is this fixed set of lines:
 
 | Line | Value |
 | --- | --- |
@@ -435,6 +462,7 @@ Human-readable output is a fixed set of lines rather than a table selected with 
 | `HEARTBEAT` | Freshness plus `(<N>s old)` when age exists; `-` when freshness is null |
 | `STORE WRITES` | `store_write_state`, or `-` when null |
 | `STORE` | `store.path`, followed by ` (encrypted)` or ` (plaintext; the recorder encrypts it on its next start)` when `store.encryption` is not null |
+| `PREVIOUS STORE` | One line per `store.retired_plaintext` entry, followed by ` (plaintext; read until it ages out of retention)` |
 | `TEXT CONTENT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N)` or `off (opt-in: zanei config set capture.text_content true)` |
 | `CONTENT SNAPSHOT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N), ocr: <state>` or `off (opt-in: zanei config set capture.content_snapshot true)`. `<state>` is `on`, `off (Screen Recording not granted)`, `unavailable (macOS 14+)`, or `unknown` when `capture.ocr` is null |
 | `MEETING` | `<availability>, <state>` from `meeting`, or `-` when null |
@@ -446,7 +474,9 @@ JSON fields not listed in this human-output table are not printed in human mode.
 
 `status` exits with code 0 for `running`, 4 for `stopped`, and 1 for every `store_*` state.
 
-For `store_corrupt`, preserve the damaged file and create a fresh store:
+### Corrupt or locked store
+
+For `store_corrupt`, keep the damaged file and create a new store:
 
 ```bash
 zanei stop
@@ -487,9 +517,11 @@ zanei record --out events.jsonl       # to a file
 | `--out <FILE>` | Write to a file instead |
 | `--format jsonl` | Output format (NDJSON) |
 
+Exactly one of `--stream` and `--out` is required.
+
 ## `query`
 
-Retrieves raw events matching the given conditions. Machine-readable, structured output.
+Retrieves raw events matching the given conditions, as machine-readable output.
 
 ```bash
 zanei query --since 15m --types browser.navigate,app.activate
@@ -504,13 +536,13 @@ zanei query --since 2h --app Safari --format json --limit 500
 | `--limit <N>` | Max events (default 500) |
 | `--format` | `jsonl` (default) / `json` / `table` |
 
-These are query-time filters: they narrow reads, not what gets recorded (see [filters](/guides/filters)).
+These options narrow what is read. To change what is recorded, use [filters](/guides/filters).
 
 When `--types` is omitted, `content.*` is excluded. Request `--types content.snapshot` or `--types content.*` explicitly to read snapshot bodies; other families can be listed alongside it. `--format json` remains an array of event objects. If stored rows use unknown event types, Zanei skips them and warns with the count on stderr; global `--quiet` suppresses that warning.
 
 ## `timeline`
 
-Splits raw events into sessions, deduplicates, coalesces, and serializes an LLM-ready summary within a token budget. This is the command agents call most.
+Splits raw events into sessions, merges duplicates, and returns a summary that fits a token budget. This is the command agents call most.
 
 ```bash
 zanei timeline --since 1h --format md --token-budget 4000
@@ -520,7 +552,7 @@ zanei timeline --since 30m --format json --granularity fine
 | Flag | Description |
 | --- | --- |
 | `--since` / `--until` | Time range (default `--since 1h`) |
-| `--format` | `md` (default; LLM-ready Markdown) / `json` (structured) |
+| `--format` | `md` (default; Markdown) / `json` (structured) |
 | `--token-budget <N>` | Approximate token cap (default 4000, minimum 34); content is coarsened to fit |
 | `--granularity` | `coarse` (default; per session) / `fine` (per interaction) |
 
@@ -561,12 +593,12 @@ zanei export --since 24h --types app.*,window.*,ui.*,input.*,browser.*,clipboard
 | --- | --- |
 | `--since` / `--until` | Time range (default `--since 24h`) |
 | `--types <TYPE,...>` | Optional event-type filter, applied to `jsonl`, `json`, and `sqlite` |
-| `--format` | `jsonl` / `json` / `sqlite` |
+| `--format` | `jsonl` (default) / `json` / `sqlite` |
 | `--out <FILE>` | Output file; required for `--format sqlite` |
 
 Export includes every event type by default in all formats, including `content.snapshot`; unlike `query`, an omitted `--types` does not hide content. `--format json` remains an array of event objects. JSON/JSONL export skips unknown event types and warns with the count on stderr unless `--quiet` is set.
 
-`--format sqlite` writes a plaintext SQLite snapshot with the same tables as the live store (`events`, `daemon_state`, `daemon_capabilities`, `meta`) for the requested range; retention applies like every read. SQLite export copies matching rows without decoding them, so unknown types are copied rather than skipped. `--out` is required (usage error, code 2, without it). The file is created owner-only (mode 0600) and never overwritten: an existing path fails with code 1 and `snapshot file already exists at PATH; choose another --out path`. On success it prints `Wrote a plaintext SQLite snapshot with N events to PATH` (suppressed by `--quiet`). The snapshot is not encrypted and contains snapshot bodies in plaintext when `content.*` is selected. Treat it like a sensitive JSONL export; use `--types` to select only the families intended for sharing or external processing. It opens in `sqlite3`, DB Browser for SQLite, any language's SQLite bindings, and `zanei query --store snapshot.sqlite`.
+`--format sqlite` writes a plaintext SQLite snapshot of the requested range. It has the same tables as the live store, and only rows of the `events` table are copied; retention applies like every read. SQLite export copies matching rows without decoding them, so unknown types are copied too. `--out` is required (usage error, code 2, without it). The file is created owner-only (mode 0600) and never overwritten: an existing path fails with code 1 and `snapshot file already exists at PATH; choose another --out path`. On success it prints `Wrote a plaintext SQLite snapshot with N events to PATH` (suppressed by `--quiet`). The snapshot is not encrypted and contains snapshot bodies in plaintext when `content.*` is selected. Treat it like a sensitive JSONL export; use `--types` to select only the families intended for sharing or external processing. It opens in `sqlite3`, DB Browser for SQLite, any language's SQLite bindings, and `zanei query --store snapshot.sqlite`.
 
 ## `purge`
 
@@ -585,8 +617,8 @@ zanei purge --types content.* --bundle-id com.tinyspeck.slackmacgap
 | --- | --- |
 | `--before <TIME>` | Delete events older than this |
 | `--types <TYPE,...>` | Delete only matching event types; wildcards allowed. Unscoped `'*'` asks for the same confirmation as `--all` |
-| `--app <NAME>` / `--bundle-id <ID>` | Delete only events matching the app; mutually exclusive |
-| `--all` | Delete everything (asks for confirmation) |
+| `--app <NAME>` / `--bundle-id <ID>` | Delete only events matching the app; requires `--types`, and the two are mutually exclusive |
+| `--all` | Delete everything (asks for confirmation); cannot be combined with the other flags |
 
 `--types` can be combined with `--before` and one app selector, for example to remove snapshots from an app after excluding it. An unscoped `--types '*'` is a universal selection and requires the same confirmation as `--all` unless `--quiet` is set; narrower type patterns such as `content.*` do not prompt. This deletion is irreversible and has no dry-run mode; the command reports the applied scope and deleted count. When the store does not exist, `purge` prints `Purged 0 events` and does not create one. Set-aside plaintext stores from the encryption upgrade are purged too: scoped options delete matching rows, while `--all` deletes the files.
 
@@ -690,7 +722,7 @@ Current scope (change it first if this is not what you want):
 Enable content snapshots with this scope? [y/N]
 ```
 
-`N`, Enter, or EOF leaves the file unchanged. With non-TTY input, `--quiet` is required to write; without it Zanei prints the scope summary to stderr, exits with code 2, and does not save. After choosing the scope with `filter content-snapshot`, an agent can use `zanei config set capture.content_snapshot true --quiet`, must state what will be recorded, and then restart. Setting the value to `false` does not ask for confirmation.
+`N`, Enter, or EOF leaves the file unchanged. `--quiet` skips the scope summary and the question and saves. Set the scope with `zanei filter content-snapshot` and check what will be recorded before you use it. When stdin or stderr is not a terminal, `--quiet` is required to write; without it Zanei prints the scope summary to stderr, exits with code 2, and does not save. Setting the value to `false` does not ask for confirmation.
 
 The CLI itself does not request Screen Recording or open System Settings. The recorder requests it at its next start, as described in the [permissions guide](/guides/permissions#screen-recording).
 
@@ -704,8 +736,8 @@ Runs the stdio MCP server: JSON-RPC on stdin/stdout, with no network access. Sta
 zanei mcp [--store <PATH>]
 ```
 
-- **Read-only view** over the store; independent from the recording daemon.
-- Exposed tools: `get_timeline` / `query_events` / `get_status` — see the [MCP reference](/reference/mcp).
+- It only reads the store, and runs as a separate process from the recording daemon.
+- Its tools are `get_timeline`, `query_events`, and `get_status`; see the [MCP reference](/reference/mcp).
 
 ## `setup`
 
@@ -723,7 +755,7 @@ zanei setup --agent opencode          # skill into opencode's skill location + M
 | Flag | Description |
 | --- | --- |
 | `--agent` | `claude` / `codex` / `opencode` / `hermes` / `pi` / `claude-desktop` |
-| `--scope` | `project` (default; current repository) / `user` (account-wide) |
+| `--scope` | `project` (default; current repository) / `user` (account-wide). Ignored for agents that are configured only account-wide |
 | `--print` | Preview planned file changes without writing |
 
 Per-agent behavior and setup output: see [agent setup](/agents/setup).
