@@ -105,11 +105,12 @@ impl AudioInputSystem for FakeSystem {
         })
     }
 
-    fn capture_context(&self, app: &App, _window: Option<&Window>) -> CaptureContext {
-        CaptureContext {
+    /// The capture policy denies the speech process; Chrome shows the meeting.
+    fn capture_context(&self, app: &App, _window: Option<&Window>) -> Option<CaptureContext> {
+        (app.pid != Some(SPEECH)).then(|| CaptureContext {
             url: (app.pid == Some(CHROME)).then(|| MEET.into()),
             surface: None,
-        }
+        })
     }
 }
 
@@ -381,6 +382,36 @@ fn a_failed_listener_install_is_reported_as_degraded() {
 
     let degraded = lock(&state.degraded).clone().expect("degraded");
     assert!(degraded.starts_with("CoreAudio rejected a change listener"));
+}
+
+#[test]
+fn a_use_the_capture_policy_denies_writes_no_start() {
+    let speech = || InputProcess {
+        pid: SPEECH,
+        bundle_id: Some("com.apple.CoreSpeech".to_owned()),
+        responsible_pid: Some(SPEECH),
+    };
+
+    let batches = run_steps(
+        vec![speech()],
+        vec![
+            Step::Reconcile(vec![speech()]),
+            Step::Input(vec![speech(), process(ZOOM, Some(ZOOM))]),
+        ],
+        OpenUses::default(),
+    );
+
+    // No start, and no retry on later checks. The stop still leaves; the pipeline drops it
+    // because it admitted no start for the use.
+    assert_eq!(
+        batches,
+        [
+            vec![],
+            vec![],
+            vec!["audio_input.start zoom.us"],
+            vec!["audio_input.stop corespeechd", "audio_input.stop zoom.us"],
+        ]
+    );
 }
 
 #[test]

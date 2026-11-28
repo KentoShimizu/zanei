@@ -23,7 +23,7 @@ use std::{
 
 use zanei_collector::{Capability, Collector, CollectorError, RawEvent};
 use zanei_core::{
-    privacy::{PrivacyScope, UseKey},
+    privacy::UseKey,
     schema::{App, CaptureContext, EmptyData, Event, EventData, Window},
 };
 
@@ -200,8 +200,9 @@ trait AudioInputSystem {
     fn running_applications(&self) -> Vec<ApplicationInfo>;
     fn executable(&self, pid: i64) -> Option<PathBuf>;
     fn front_window(&self, pid: i64) -> Option<Window>;
-    /// The page a browser window shows, for site rules; empty for other apps.
-    fn capture_context(&self, app: &App, window: Option<&Window>) -> CaptureContext;
+    /// The page a browser window shows, for site rules, or `None` when the capture policy
+    /// denies recording this use.
+    fn capture_context(&self, app: &App, window: Option<&Window>) -> Option<CaptureContext>;
 }
 
 struct NativeAudioInput {
@@ -284,15 +285,12 @@ impl AudioInputSystem for NativeAudioInput {
         })
     }
 
-    fn capture_context(&self, app: &App, window: Option<&Window>) -> CaptureContext {
-        self.policy
-            .decision(
-                PrivacyScope::AllEvents,
-                app,
-                window.and_then(|window| window.id),
-                window.and_then(|window| window.title.as_deref()),
-            )
-            .capture_context()
+    fn capture_context(&self, app: &App, window: Option<&Window>) -> Option<CaptureContext> {
+        self.policy.use_context(
+            app,
+            window.and_then(|window| window.id),
+            window.and_then(|window| window.title.as_deref()),
+        )
     }
 }
 
@@ -422,7 +420,12 @@ fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output
             continue;
         }
         let window = app.pid.and_then(|pid| system.front_window(pid));
-        let context = system.capture_context(&app, window.as_ref());
+        let Some(context) = system.capture_context(&app, window.as_ref()) else {
+            // A denied use is open but unrecorded: no start, and the pipeline drops its
+            // stop because no start was admitted.
+            uses.open.insert(key, app);
+            continue;
+        };
         let start = EventData::AudioInputStart(EmptyData {});
         if output.send(start, app.clone(), window, context).is_ok() {
             uses.open.insert(key, app);

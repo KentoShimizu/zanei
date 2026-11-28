@@ -150,6 +150,23 @@ impl CapturePolicy {
         }
     }
 
+    /// The context an event about an app's use carries, or `None` when the policy denies
+    /// recording that use: a denied app, or a browser window observed as private or on a
+    /// page the filters exclude. A browser window not yet observed is left to the pipeline,
+    /// which judges it by its site rules for an unknown page.
+    #[must_use]
+    pub fn use_context(
+        &self,
+        app: &App,
+        window_id: Option<i64>,
+        window_title: Option<&str>,
+    ) -> Option<CaptureContext> {
+        let decision = self.decision(PrivacyScope::AllEvents, app, window_id, window_title);
+        let unobserved_browser = BrowserTarget::from_bundle_id(app.bundle_id.as_deref()).is_some()
+            && decision.chrome_version.is_none();
+        (decision.allowed || unobserved_browser).then_some(decision.capture_context)
+    }
+
     /// Re-evaluates the current policy before delivery. An earlier decision may only
     /// tighten access and owns the original context/version bound to confirmation.
     #[must_use]
@@ -290,6 +307,52 @@ mod tests {
             !mixed_allow,
             "both complete policy revisions deny this body"
         );
+    }
+
+    #[test]
+    fn use_context_denies_private_and_excluded_pages_and_leaves_unobserved_ones() {
+        let app = App {
+            name: "Google Chrome".to_owned(),
+            bundle_id: Some(CHROME_BUNDLE_ID.to_owned()),
+            pid: Some(7),
+        };
+        let filter = FilterConfig {
+            exclude_websites: vec!["excluded.example".to_owned()],
+            ..Default::default()
+        };
+        let (publisher, chrome) = chrome_eligibility_channel(filter.clone());
+        for (window_id, observation) in [
+            (11, Some("https://excluded.example/call")),
+            (12, None),
+            (13, Some("https://meet.google.com/abc")),
+        ] {
+            publisher.observe(
+                7,
+                match observation {
+                    Some(url) => ChromeEligibilityObservation::Normal {
+                        window_id: Some(window_id),
+                        url: url.to_owned(),
+                    },
+                    None => ChromeEligibilityObservation::Incognito {
+                        window_id: Some(window_id),
+                    },
+                },
+            );
+        }
+        let policy = CapturePolicy::new(chrome, filter, None);
+        let url = |window_id| {
+            policy
+                .use_context(&app, Some(window_id), None)
+                .map(|context| context.url.as_deref().map(str::to_owned))
+        };
+
+        assert_eq!(url(11), None, "excluded page");
+        assert_eq!(url(12), None, "Incognito window");
+        assert_eq!(
+            url(13),
+            Some(Some("https://meet.google.com/abc".to_owned()))
+        );
+        assert_eq!(url(14), Some(None), "unobserved window");
     }
 
     #[test]

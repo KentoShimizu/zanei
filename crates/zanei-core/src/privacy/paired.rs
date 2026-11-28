@@ -47,16 +47,18 @@ impl PairedUses {
         filter: &PrivacyFilter,
         normalized: NormalizedEvent,
     ) -> Option<PendingEvent> {
-        let key = UseKey::of(&normalized.event.app);
+        let key = UseKey::of(&normalized.selectors.app);
         match normalized.event.data {
             EventData::AudioInputStart(_) => {
                 let admitted = filter.process_pending(normalized)?;
                 self.open.insert(key);
                 Some(admitted)
             }
-            EventData::AudioInputStop(_) => self.open.remove(&key).then_some(PendingEvent {
-                event: normalized.event,
-                selectors: normalized.selectors,
+            EventData::AudioInputStop(_) => self.open.remove(&key).then(|| {
+                filter.redact(PendingEvent {
+                    event: normalized.event,
+                    selectors: normalized.selectors,
+                })
             }),
             _ => filter.process_pending(normalized),
         }
@@ -73,7 +75,7 @@ impl PairedUses {
         events
             .into_iter()
             .filter_map(|pending| {
-                let key = UseKey::of(&pending.event.app);
+                let key = UseKey::of(&pending.selectors.app);
                 match pending.event.data {
                     EventData::AudioInputStart(_) => {
                         let kept = filter.reprocess(pending);
@@ -86,7 +88,7 @@ impl PairedUses {
                         kept
                     }
                     EventData::AudioInputStop(_) => {
-                        (!dropped_starts.remove(&key)).then_some(pending)
+                        (!dropped_starts.remove(&key)).then(|| filter.redact(pending))
                     }
                     _ => filter.reprocess(pending),
                 }
@@ -97,13 +99,17 @@ impl PairedUses {
 
 #[cfg(test)]
 mod tests {
-    use crate::config::FilterConfig;
+    use crate::config::{FilterConfig, RedactorKind};
     use crate::normalize::NormalizedEvent;
-    use crate::schema::{App, EmptyData, Event, EventData, Redaction};
+    use crate::schema::{App, CaptureContext, EmptyData, Event, EventData, Redaction};
 
     use super::{PairedUses, PrivacyFilter};
 
     fn event(name: &str, start: bool) -> NormalizedEvent {
+        on_page(name, start, None)
+    }
+
+    fn on_page(name: &str, start: bool, url: Option<&str>) -> NormalizedEvent {
         let data = if start {
             EventData::AudioInputStart(EmptyData {})
         } else {
@@ -118,7 +124,8 @@ mod tests {
             event_type: data.event_type().to_owned(),
             app: App {
                 name: name.to_owned(),
-                bundle_id: None,
+                bundle_id: (name == "Google Chrome")
+                    .then(|| super::super::CHROME_BUNDLE_ID.to_owned()),
                 pid: Some(1),
             },
             window: None,
@@ -129,7 +136,11 @@ mod tests {
                 rules: Vec::new(),
             },
         };
-        NormalizedEvent::new(event, Default::default())
+        let context = CaptureContext {
+            url: url.map(Into::into),
+            surface: None,
+        };
+        NormalizedEvent::new(event, context)
     }
 
     fn excluding(name: &str) -> PrivacyFilter {
@@ -209,5 +220,69 @@ mod tests {
             uses.admit(&filter, event("Zoom", false)),
         ];
         assert_eq!(kept(&later), ["audio_input.stop Slack"]);
+    }
+
+    #[test]
+    fn a_start_on_an_excluded_page_is_not_admitted_and_takes_its_stop_with_it() {
+        let mut uses = PairedUses::default();
+        let filter = PrivacyFilter::new(FilterConfig {
+            exclude_websites: vec!["excluded.example".to_owned()],
+            ..FilterConfig::default()
+        });
+
+        let events = [
+            uses.admit(
+                &filter,
+                on_page("Google Chrome", true, Some("https://excluded.example/call")),
+            ),
+            uses.admit(&filter, on_page("Google Chrome", false, None)),
+            uses.admit(
+                &filter,
+                on_page("Google Chrome", true, Some("https://meet.google.com/abc")),
+            ),
+            uses.admit(&filter, on_page("Google Chrome", false, None)),
+        ];
+
+        assert_eq!(
+            kept(&events),
+            [
+                "audio_input.start Google Chrome",
+                "audio_input.stop Google Chrome"
+            ]
+        );
+    }
+
+    #[test]
+    fn admitted_stops_are_redacted_like_their_starts() {
+        let name = "Calls for alice@example.com";
+        let redacting = PrivacyFilter::new(FilterConfig {
+            redactors: vec![RedactorKind::Email],
+            ..FilterConfig::default()
+        });
+        let mut uses = PairedUses::default();
+        let admitted = [
+            uses.admit(&redacting, event(name, true)),
+            uses.admit(&redacting, event(name, false)),
+        ];
+        // A redactor added by a replacement filter reaches events not yet stored.
+        let mut later = PairedUses::default();
+        let plain = PrivacyFilter::new(FilterConfig::default());
+        let pending: Vec<_> = [event(name, true), event(name, false)]
+            .into_iter()
+            .filter_map(|event| later.admit(&plain, event))
+            .collect();
+        let readmitted: Vec<_> = later
+            .readmit(&redacting, pending)
+            .into_iter()
+            .map(Some)
+            .collect();
+
+        for events in [&admitted[..], &readmitted[..]] {
+            let names = kept(events);
+            assert_eq!(names.len(), 2);
+            for name in names {
+                assert!(!name.contains("alice@example.com"), "{name}");
+            }
+        }
     }
 }
