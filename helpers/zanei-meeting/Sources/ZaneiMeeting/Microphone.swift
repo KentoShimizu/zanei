@@ -30,11 +30,16 @@ final class Microphone {
         guard format.sampleRate > 0, format.channelCount > 0 else {
             throw CoreAudioError(call: "opening the microphone", status: kAudioHardwareBadDeviceError)
         }
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
-            deliver(buffer, when.isHostTimeValid ? when.hostTime : mach_absolute_time())
-        }
+        input.installTap(onBus: 0, bufferSize: 4096, format: format, block: Self.tap(deliver))
         engine.prepare()
         try engine.start()
+    }
+
+    /// AVAudioEngine calls the tap on its realtime thread. A closure written inside this
+    /// main-actor class would be main-actor isolated, and Swift traps when it runs off the main
+    /// thread, so the block is built outside the actor.
+    private nonisolated static func tap(_ deliver: @escaping Deliver) -> AVAudioNodeTapBlock {
+        { buffer, when in deliver(buffer, when.isHostTimeValid ? when.hostTime : mach_absolute_time()) }
     }
 
     func stop() {
