@@ -1,17 +1,17 @@
 ---
 title: セットアップ
-description: native 連携または手動配置用に表示される指示で、agent に Zanei を設定する。
+description: agent ごとに Zanei をつなぐ手順です。自動で設定できるものと、表示される手順に沿って自分で設定するものがあります。
 ---
 
-Zanei が持つ agent 向け指示の単一ソースは、標準形式の `skills/SKILL.md` だけです。`zanei setup` は CLI を実行する agent すべてにそのまま配置します。MCP については各 agent 向けの登録コマンドを表示し、設定ファイルへ直接書き込むのは Claude Desktop のみです。opencode の MCP JSON は手動設定用に表示します。
+Zanei が agent に渡す指示は、`skills/SKILL.md` の 1 つのファイルにまとまっています。`zanei setup` は、CLI を使うどの agent にも、このファイルを中身を変えずに置きます。MCP については、agent ごとの登録コマンドを表示します。設定ファイルに直接書き込むのは Claude Desktop だけです。opencode は、自分で書き込むための JSON を表示します。
 
 ```bash
 zanei setup --agent <claude|codex|opencode|hermes|pi|claude-desktop> [--scope project|user] [--print]
 ```
 
-各フラグの意味は [`setup` CLI リファレンス](/ja/reference/cli#setup)を参照してください。
+`--scope` の既定は `project` で、今いるプロジェクトに設定します。`--print` を付けると、ファイルを書き込まずに予定の変更だけを表示します。詳しくは [`setup` の CLI リファレンス](/ja/reference/cli#setup)を参照してください。
 
-## agent 別セットアップ
+## agent ごとの設定
 
 <Tabs param="agent">
 <Tab title="Claude Code">
@@ -20,13 +20,11 @@ zanei setup --agent <claude|codex|opencode|hermes|pi|claude-desktop> [--scope pr
 zanei setup --agent claude
 ```
 
-単一ソースの `SKILL.md` を変更せずに Claude Code が skill を発見する位置へ配置し、実行すべき MCP 登録コマンドを表示します。
+`SKILL.md` を置き、MCP の登録コマンドを表示します。スキルの置き場所は、`--scope project` なら `.claude/skills/zanei/SKILL.md`、`--scope user` なら `~/.claude/skills/zanei/SKILL.md` です。表示される登録コマンドにも同じ `--scope` が付きます。
 
 ```bash
-claude mcp add zanei -- zanei mcp
+claude mcp add --scope project zanei -- zanei mcp
 ```
-
-Claude Code は project scope では `.claude/skills/zanei/SKILL.md`、user scope では `~/.claude/skills/zanei/SKILL.md` に配置します。
 
 </Tab>
 <Tab title="Codex CLI">
@@ -35,13 +33,13 @@ Claude Code は project scope では `.claude/skills/zanei/SKILL.md`、user scop
 zanei setup --agent codex
 ```
 
-単一ソースの `SKILL.md` を変更せずに `~/.codex/skills/zanei/SKILL.md` へ配置し、実行すべき MCP 登録コマンドを表示します。
+`SKILL.md` を `~/.codex/skills/zanei/SKILL.md` に置き、MCP の登録コマンドを表示します。
 
 ```bash
 codex mcp add zanei -- zanei mcp
 ```
 
-または Codex の `config.toml` に次を追加します。
+Codex の `config.toml` に書いても同じです。
 
 ```toml config.toml
 [mcp_servers.zanei]
@@ -49,7 +47,7 @@ command = "zanei"
 args = ["mcp"]
 ```
 
-Codex の skill と MCP 登録はユーザーグローバルのため、`--scope` にかかわらず常に `~/.codex/` 配下を対象にします。
+Codex のスキルと MCP の登録はユーザー全体の設定なので、`--scope` に関係なく `~/.codex/` に設定します。
 
 </Tab>
 <Tab title="opencode">
@@ -58,16 +56,16 @@ Codex の skill と MCP 登録はユーザーグローバルのため、`--scope
 zanei setup --agent opencode
 ```
 
-opencode は Agent Skills を native に読み込むため、このコマンドは単一ソースの `SKILL.md` をそのまま配置します。
+`SKILL.md` を次の場所に置きます。
 
 ```
 $XDG_CONFIG_HOME/opencode/skills/zanei/SKILL.md    # --scope user
 .opencode/skills/zanei/SKILL.md                    # --scope project
 ```
 
-`XDG_CONFIG_HOME` が未設定なら `~/.config` にフォールバックします。opencode 自身の探索と同じ挙動です。
+`XDG_CONFIG_HOME` が設定されていなければ `~/.config` を使います。opencode 自身の探し方と同じです。
 
-MCP は手動のままです。`opencode mcp add` が対話ウィザードで、非対話用のフラグを持たないためです。以下のエントリを `opencode.json` に追加してください。
+`opencode mcp add` は対話式で、コマンドの引数だけでは登録できません。そのため MCP は自分で設定します。`opencode.json` に次を追加してください。
 
 ```json opencode.json
 {
@@ -84,13 +82,13 @@ MCP は手動のままです。`opencode mcp add` が対話ウィザードで、
 zanei setup --agent hermes
 ```
 
-Hermes Agent は skill と MCP を両方第一級で持ち、どちらも `~/.hermes/` 配下のユーザーグローバル設定です。setup は単一ソースの `SKILL.md` を変更せずに `~/.hermes/skills/zanei/SKILL.md` へ配置し、実行すべき MCP 登録コマンドを表示します。
+`SKILL.md` を `~/.hermes/skills/zanei/SKILL.md` に置き、MCP の登録コマンドを表示します。
 
 ```bash
 hermes mcp add zanei --command zanei --args mcp
 ```
 
-または `~/.hermes/config.yaml` に次を追加します。
+`~/.hermes/config.yaml` に書いても同じです。
 
 ```yaml config.yaml
 mcp_servers:
@@ -99,7 +97,7 @@ mcp_servers:
     args: ["mcp"]
 ```
 
-Hermes Agent の設定はユーザーグローバルのため、`--scope project` はここでは適用されず、setup は常に `~/.hermes/` を対象にします。
+Hermes Agent の設定はユーザー全体のものなので、`--scope` に関係なく `~/.hermes/` に設定します。
 
 </Tab>
 <Tab title="Claude Desktop">
@@ -108,7 +106,7 @@ Hermes Agent の設定はユーザーグローバルのため、`--scope project
 zanei setup --agent claude-desktop
 ```
 
-Claude Desktop の chat は Mac 上で `zanei` を実行できないため、MCP が接続経路です。`claude_desktop_config.json` にサーバを登録します。
+Claude Desktop のチャットは Mac の上で `zanei` を実行できないので、MCP でつなぎます。このコマンドは `~/Library/Application Support/Claude/claude_desktop_config.json` にサーバーを登録します。ほかのサーバーの設定はそのまま残ります。
 
 ```json claude_desktop_config.json
 {
@@ -121,9 +119,7 @@ Claude Desktop の chat は Mac 上で `zanei` を実行できないため、MCP
 }
 ```
 
-対象は chat の面だけです。同じアプリ内で動く Claude Code には `zanei setup --agent claude` を実行してください。
-
-Claude Desktop の setup は `--scope` にかかわらず、常に `claude_desktop_config.json` を対象にします。
+これでつながるのはチャットだけです。同じアプリの中で動く Claude Code には `zanei setup --agent claude` を実行してください。`--scope` は関係ありません。
 
 </Tab>
 <Tab title="pi">
@@ -132,24 +128,24 @@ Claude Desktop の setup は `--scope` にかかわらず、常に `claude_deskt
 zanei setup --agent pi
 ```
 
-pi は Agent Skills を native に読み込むため、このコマンドは単一ソースの `SKILL.md` をそのまま配置します。
+`SKILL.md` を次の場所に置きます。
 
 ```
 ~/.pi/agent/skills/zanei/SKILL.md    # --scope user
 .pi/skills/zanei/SKILL.md            # --scope project
 ```
 
-pi は設計方針として MCP を持たないため、`zanei mcp` は登録されず、skill が唯一の経路です。
+pi は MCP に対応していないので、`zanei mcp` は登録しません。スキルだけでつながります。
 
 </Tab>
 </Tabs>
 
-ここに載っていない MCP 対応 agent では、クライアント標準の MCP 設定で `zanei mcp` を stdio サーバとして登録してください。JSON の形は Claude Desktop のスニペットと同じです。
+ここにない agent でも MCP に対応していれば、その agent の MCP の設定で `zanei mcp` を stdio のサーバーとして登録してください。JSON の形は Claude Desktop の例と同じです。
 
-## 動作確認
+## 動くか確かめる
 
-1. `zanei status` で記録が動いていることを確認します（agent 自身も `get_status` で確認できます）。
-2. agent に *「直近 1 時間で何をしていたか確認して」* のように聞いてみます。
-3. agent が `get_timeline`（MCP）または `zanei timeline`（CLI）を呼び、実際の行動履歴から答えれば成功です。
+1. `zanei status` で記録が動いていることを確かめます。agent も `get_status` で確かめられます。
+2. agent に *「直近 1 時間で何をしていたか確認して」* のように頼みます。
+3. agent が `get_timeline`（MCP）か `zanei timeline`（CLI）を呼び、実際の作業をもとに答えればつながっています。
 
-agent が「記録が動いていない」と報告した場合は `zanei start` を実行します。終了コード 3 なら recorder は起動済みですが権限が必要です。表示された手順で付与し、`zanei stop && zanei start` してから `zanei doctor` で確認してください（[権限ガイド](/ja/guides/permissions)）。
+agent が記録が動いていないと言ったら、`zanei start` を実行します。終了コード 3 で終わった場合は、記録のプロセスは起動していますが、権限が足りません。表示された手順で許可してから `zanei stop && zanei start` を実行し、`zanei doctor` で確かめてください（[権限ガイド](/ja/guides/permissions)）。

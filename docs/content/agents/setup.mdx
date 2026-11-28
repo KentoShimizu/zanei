@@ -1,15 +1,15 @@
 ---
 title: Setup
-description: Set up Zanei with native integration or printed instructions for manual placement.
+description: Connect Zanei to each supported agent, either automatically or by following the printed instructions.
 ---
 
-Zanei ships one canonical `skills/SKILL.md`. `zanei setup` installs it unchanged for every agent that runs the CLI. For MCP, setup prints the registration command to run; only Claude Desktop's config file is written directly, and opencode's MCP JSON is printed for manual configuration.
+Zanei's instructions for agents live in one file, `skills/SKILL.md`. `zanei setup` installs that file unchanged for every agent that runs the CLI. For MCP, setup prints the registration command to run. Claude Desktop is the only agent whose config file setup writes directly; for opencode it prints the MCP JSON for you to add.
 
 ```bash
 zanei setup --agent <claude|codex|opencode|hermes|pi|claude-desktop> [--scope project|user] [--print]
 ```
 
-See the [`setup` CLI reference](/reference/cli#setup) for flag semantics.
+`--scope` defaults to `project`, the current directory. `--print` shows the planned changes without writing anything. See the [`setup` CLI reference](/reference/cli#setup) for details.
 
 ## Per-agent setup
 
@@ -20,13 +20,11 @@ See the [`setup` CLI reference](/reference/cli#setup) for flag semantics.
 zanei setup --agent claude
 ```
 
-This installs the canonical `SKILL.md` unchanged where Claude Code discovers skills, and prints the MCP registration command to run:
+This installs `SKILL.md` and prints the MCP registration command. The skill goes to `.claude/skills/zanei/SKILL.md` with `--scope project` and `~/.claude/skills/zanei/SKILL.md` with `--scope user`. The printed command carries the same scope:
 
 ```bash
-claude mcp add zanei -- zanei mcp
+claude mcp add --scope project zanei -- zanei mcp
 ```
-
-Claude Code installs the skill at `.claude/skills/zanei/SKILL.md` for project scope and `~/.claude/skills/zanei/SKILL.md` for user scope.
 
 </Tab>
 <Tab title="Codex CLI">
@@ -35,13 +33,13 @@ Claude Code installs the skill at `.claude/skills/zanei/SKILL.md` for project sc
 zanei setup --agent codex
 ```
 
-Installs the canonical `SKILL.md` unchanged at `~/.codex/skills/zanei/SKILL.md` and prints the MCP registration command to run:
+This installs `SKILL.md` at `~/.codex/skills/zanei/SKILL.md` and prints the MCP registration command:
 
 ```bash
 codex mcp add zanei -- zanei mcp
 ```
 
-or in Codex's `config.toml`:
+You can also add it to Codex's `config.toml`:
 
 ```toml config.toml
 [mcp_servers.zanei]
@@ -58,7 +56,7 @@ Codex skills and MCP registration are user-global, so setup always targets `~/.c
 zanei setup --agent opencode
 ```
 
-opencode reads Agent Skills natively, so the command installs the canonical `SKILL.md` unchanged:
+This installs `SKILL.md` at:
 
 ```
 $XDG_CONFIG_HOME/opencode/skills/zanei/SKILL.md    # --scope user
@@ -67,7 +65,7 @@ $XDG_CONFIG_HOME/opencode/skills/zanei/SKILL.md    # --scope user
 
 `XDG_CONFIG_HOME` falls back to `~/.config` when unset, matching opencode's own lookup.
 
-MCP stays manual, because `opencode mcp add` is an interactive wizard with no non-interactive flags. Add the entry below to `opencode.json` yourself:
+`opencode mcp add` is an interactive wizard with no non-interactive flags, so you add the MCP entry yourself. Put this in `opencode.json`:
 
 ```json opencode.json
 {
@@ -84,13 +82,13 @@ MCP stays manual, because `opencode mcp add` is an interactive wizard with no no
 zanei setup --agent hermes
 ```
 
-Hermes Agent has first-class skills and MCP, both user-global under `~/.hermes/`. Setup installs the canonical `SKILL.md` unchanged at `~/.hermes/skills/zanei/SKILL.md` and prints the MCP registration command to run:
+This installs `SKILL.md` at `~/.hermes/skills/zanei/SKILL.md` and prints the MCP registration command:
 
 ```bash
 hermes mcp add zanei --command zanei --args mcp
 ```
 
-or in `~/.hermes/config.yaml`:
+You can also add it to `~/.hermes/config.yaml`:
 
 ```yaml config.yaml
 mcp_servers:
@@ -99,7 +97,7 @@ mcp_servers:
     args: ["mcp"]
 ```
 
-Because Hermes Agent configuration is user-global, `--scope project` does not apply here; setup always targets `~/.hermes/`.
+Hermes Agent configuration is user-global, so setup always targets `~/.hermes/` regardless of `--scope`.
 
 </Tab>
 <Tab title="Claude Desktop">
@@ -108,7 +106,7 @@ Because Hermes Agent configuration is user-global, `--scope project` does not ap
 zanei setup --agent claude-desktop
 ```
 
-Claude Desktop's chat cannot run `zanei` on your Mac, so MCP is its surface. The command registers the server in `claude_desktop_config.json`:
+Claude Desktop's chat cannot run `zanei` on your Mac, so it connects over MCP. The command registers the server in `~/Library/Application Support/Claude/claude_desktop_config.json` and keeps your other servers:
 
 ```json claude_desktop_config.json
 {
@@ -121,9 +119,7 @@ Claude Desktop's chat cannot run `zanei` on your Mac, so MCP is its surface. The
 }
 ```
 
-This covers the chat surface only. For Claude Code running inside the same app, run `zanei setup --agent claude`.
-
-Claude Desktop setup always targets `claude_desktop_config.json` regardless of `--scope`.
+This connects the chat only. For Claude Code running inside the same app, run `zanei setup --agent claude`. `--scope` has no effect here.
 
 </Tab>
 <Tab title="pi">
@@ -132,19 +128,19 @@ Claude Desktop setup always targets `claude_desktop_config.json` regardless of `
 zanei setup --agent pi
 ```
 
-pi reads Agent Skills natively, so the command installs the canonical `SKILL.md` unchanged:
+This installs `SKILL.md` at:
 
 ```
 ~/.pi/agent/skills/zanei/SKILL.md    # --scope user
 .pi/skills/zanei/SKILL.md            # --scope project
 ```
 
-pi has no MCP support by design, so `zanei mcp` is not registered and the skill is the only surface.
+pi does not support MCP, so `zanei mcp` is not registered and the skill is the only connection.
 
 </Tab>
 </Tabs>
 
-For MCP-capable agents not listed above, register `zanei mcp` as a stdio server using the client's standard MCP configuration; the JSON shape is the same as the Claude Desktop snippet.
+For MCP-capable agents not listed above, register `zanei mcp` as a stdio server in the client's MCP configuration; the JSON shape is the same as the Claude Desktop example.
 
 ## Verify it works
 

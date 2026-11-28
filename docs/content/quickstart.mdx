@@ -1,6 +1,6 @@
 ---
 title: Quickstart
-description: From install to your first timeline and agent integration. Takes about five minutes.
+description: Install Zanei, pull your first timeline, and connect an agent.
 ---
 
 Requires **macOS** (Apple Silicon or Intel), currently the only supported platform.
@@ -31,12 +31,12 @@ macOS asks for **Accessibility** first; an **Input Monitoring** dialog may follo
 systems it never appears. In that case run `zanei doctor --fix`, which opens the pane, copies the
 installed `Zanei.app` path, and reveals the app in Finder so you can add it with `+`. While a
 permission is missing, `start` exits with code 3 and the recorder keeps running so you can grant
-it. Chrome Automation is a separate dialog that appears the first time Zanei contacts Chrome.
+it. Automation, which lets Zanei read Chrome or Safari, is a separate dialog that appears the first time Zanei contacts that browser.
 
 </Step>
 <Step title="Restart and choose content capture">
 
-After granting, restart so the recorder picks up the decision:
+After granting, restart so the recorder picks up the new permissions:
 
 ```bash
 zanei stop && zanei start
@@ -67,7 +67,7 @@ Work normally for a bit, then pull up your recent history:
 zanei timeline --since 15m
 ```
 
-You get a Markdown timeline, split into sessions and deduplicated. This is the same form agents consume. For raw events, use `zanei query --since 15m` instead (see [retrieving data](/guides/timeline)).
+You get a Markdown timeline, grouped into sessions with repeats removed. Agents read this same format. For raw events, use `zanei query --since 15m` instead (see [retrieving data](/guides/timeline)).
 
 </Step>
 <Step title="Connect your agent (optional)">
@@ -78,7 +78,7 @@ Place the skill file for your agent and print its MCP registration command:
 zanei setup --agent claude
 ```
 
-From now on, telling your agent "check what I was just working on and continue" lets it restore context from the timeline. See [agent integration](/agents) for supported agents and details.
+Now you can ask your agent to "check what I was just working on and continue", and it reads the timeline to pick up where you left off. See [agent integration](/agents) for supported agents and details.
 
 </Step>
 </Steps>
