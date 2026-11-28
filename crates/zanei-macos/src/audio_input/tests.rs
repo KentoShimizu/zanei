@@ -10,7 +10,7 @@ use std::{
 };
 
 use zanei_collector::RawEvent;
-use zanei_core::schema::{App, EmptyData, Event, EventData, Redaction, Window};
+use zanei_core::schema::{App, CaptureContext, EmptyData, Event, EventData, Redaction, Window};
 
 use super::{
     AudioInputSystem, InputProcess, OpenUses, Output, State, Wake, attribute, lock,
@@ -24,6 +24,7 @@ const CHROME_HELPER: i64 = 21;
 const CHROME_OTHER_HELPER: i64 = 22;
 const SLACK: i64 = 30;
 const SPEECH: i64 = 40;
+const MEET: &str = "https://meet.google.com/abc-defg-hij";
 
 enum Step {
     /// A change notification with the processes using input after it.
@@ -33,11 +34,14 @@ enum Step {
     /// The audio service restarted; reinstalling listeners gives `listen`.
     Restart(Vec<InputProcess>, Result<(), String>),
     Lifecycle(WorkspaceEvent),
+    /// The browser shows another page.
+    Navigate(&'static str),
 }
 
 struct FakeSystem {
     steps: VecDeque<Step>,
     current: Vec<InputProcess>,
+    page: &'static str,
     listen: Result<(), String>,
     lifecycle: SyncSender<WorkspaceEvent>,
     stop: Arc<AtomicBool>,
@@ -78,6 +82,10 @@ impl AudioInputSystem for FakeSystem {
                 self.lifecycle.send(event).expect("lifecycle queue");
                 Wake::Quiet
             }
+            Some(Step::Navigate(page)) => {
+                self.page = page;
+                Wake::Quiet
+            }
             None => {
                 self.stop.store(true, Ordering::Release);
                 Wake::Quiet
@@ -102,6 +110,13 @@ impl AudioInputSystem for FakeSystem {
             title: Some("Meet - Weekly".to_owned()),
             id: Some(7),
         })
+    }
+
+    fn capture_context(&self, app: &App, _window: Option<&Window>) -> CaptureContext {
+        CaptureContext {
+            url: (app.pid == Some(CHROME)).then(|| self.page.into()),
+            surface: None,
+        }
     }
 }
 
@@ -145,11 +160,14 @@ fn process(pid: i64, responsible_pid: Option<i64>) -> InputProcess {
 }
 
 fn describe(event: RawEvent) -> String {
-    let title = event.window.and_then(|window| window.title);
-    match title {
-        Some(title) => format!("{} {} [{title}]", event.event_type, event.app.name),
-        None => format!("{} {}", event.event_type, event.app.name),
+    let mut line = format!("{} {}", event.event_type, event.app.name);
+    if let Some(title) = event.window.and_then(|window| window.title) {
+        line.push_str(&format!(" [{title}]"));
     }
+    if let Some(url) = event.capture_context.url {
+        line.push_str(&format!(" <{url}>"));
+    }
+    line
 }
 
 fn state(uses: OpenUses) -> State {
@@ -173,6 +191,7 @@ fn run_on(
     let mut system = FakeSystem {
         steps: steps.into(),
         current: initial,
+        page: MEET,
         listen: Ok(()),
         lifecycle: lifecycle_sender,
         stop: Arc::clone(&stop),
@@ -205,6 +224,8 @@ fn starts_and_stops_alternate_per_app() {
             ]),
             Step::Input(vec![process(CHROME_HELPER, Some(CHROME))]),
             Step::Input(vec![process(CHROME_OTHER_HELPER, Some(CHROME))]),
+            // The stop repeats the start's page, not the one shown when it ends.
+            Step::Navigate("https://example.com/"),
             Step::Input(Vec::new()),
             Step::Input(vec![process(ZOOM, Some(ZOOM))]),
         ],
@@ -215,10 +236,13 @@ fn starts_and_stops_alternate_per_app() {
         batches,
         [
             vec!["audio_input.start zoom.us"],
-            vec!["audio_input.start Google Chrome [Meet - Weekly]"],
+            vec![
+                "audio_input.start Google Chrome [Meet - Weekly] <https://meet.google.com/abc-defg-hij>"
+            ],
             vec!["audio_input.stop zoom.us"],
             vec![],
-            vec!["audio_input.stop Google Chrome"],
+            vec![],
+            vec!["audio_input.stop Google Chrome <https://meet.google.com/abc-defg-hij>"],
             vec!["audio_input.start zoom.us"],
             vec!["audio_input.stop zoom.us"],
         ]
@@ -296,9 +320,12 @@ fn uses_the_store_left_open_are_closed_or_kept_on_start() {
         [
             vec![
                 "audio_input.stop Microsoft Teams",
-                "audio_input.start Google Chrome [Meet - Weekly]",
+                "audio_input.start Google Chrome [Meet - Weekly] <https://meet.google.com/abc-defg-hij>",
             ],
-            vec!["audio_input.stop Google Chrome", "audio_input.stop zoom.us"],
+            vec![
+                "audio_input.stop Google Chrome <https://meet.google.com/abc-defg-hij>",
+                "audio_input.stop zoom.us",
+            ],
         ]
     );
 }
@@ -319,9 +346,11 @@ fn events_that_did_not_fit_the_queue_are_written_later_not_lost() {
     assert_eq!(
         batches,
         [
-            vec!["audio_input.start Google Chrome [Meet - Weekly]"],
+            vec![
+                "audio_input.start Google Chrome [Meet - Weekly] <https://meet.google.com/abc-defg-hij>"
+            ],
             vec!["audio_input.start zoom.us"],
-            vec!["audio_input.stop Google Chrome"],
+            vec!["audio_input.stop Google Chrome <https://meet.google.com/abc-defg-hij>"],
         ]
     );
 

@@ -22,9 +22,13 @@ use std::{
 };
 
 use zanei_collector::{Capability, Collector, CollectorError, RawEvent};
-use zanei_core::schema::{App, EmptyData, Event, EventData, Window};
+use zanei_core::{
+    privacy::PrivacyScope,
+    schema::{App, CaptureContext, EmptyData, Event, EventData, Window},
+};
 
 use crate::{
+    CapturePolicy,
     ffi::{audio_process, window_list, workspace::running_applications},
     workspace::{ApplicationInfo, WorkspaceEvent},
 };
@@ -41,6 +45,7 @@ const NO_CAPABILITIES: [Capability; 0] = [];
 
 pub struct AudioInputCollector {
     lifecycle: Arc<Mutex<Receiver<WorkspaceEvent>>>,
+    policy: CapturePolicy,
     state: Arc<State>,
     worker: Option<Worker>,
     dropped_events: Arc<AtomicU64>,
@@ -52,11 +57,13 @@ struct Worker {
 }
 
 impl AudioInputCollector {
-    /// `lifecycle` carries workspace sleep and wake notifications.
+    /// `lifecycle` carries workspace sleep and wake notifications; `policy` supplies the
+    /// page a browser shows when it starts using input, as for other collectors' events.
     #[must_use]
-    pub fn new(lifecycle: Receiver<WorkspaceEvent>) -> Self {
+    pub fn new(lifecycle: Receiver<WorkspaceEvent>, policy: CapturePolicy) -> Self {
         Self {
             lifecycle: Arc::new(Mutex::new(lifecycle)),
+            policy,
             state: Arc::default(),
             worker: None,
             dropped_events: Arc::new(AtomicU64::new(0)),
@@ -107,10 +114,11 @@ impl Collector for AudioInputCollector {
         let lifecycle = Arc::clone(&self.lifecycle);
         let state = Arc::clone(&self.state);
         let dropped = Arc::clone(&self.dropped_events);
+        let policy = self.policy.clone();
         let handle = thread::Builder::new()
             .name("zanei-audio-input".to_owned())
             .spawn(move || {
-                let mut system = NativeAudioInput::new();
+                let mut system = NativeAudioInput::new(policy);
                 let output = Output {
                     sender: &sender,
                     dropped: &dropped,
@@ -192,6 +200,8 @@ trait AudioInputSystem {
     fn running_applications(&self) -> Vec<ApplicationInfo>;
     fn executable(&self, pid: i64) -> Option<PathBuf>;
     fn front_window(&self, pid: i64) -> Option<Window>;
+    /// The page a browser window shows, for site rules; empty for other apps.
+    fn capture_context(&self, app: &App, window: Option<&Window>) -> CaptureContext;
 }
 
 struct NativeAudioInput {
@@ -200,10 +210,11 @@ struct NativeAudioInput {
     restarted: Arc<AtomicBool>,
     listeners: Option<audio_process::ProcessListeners>,
     last_reconcile: Instant,
+    policy: CapturePolicy,
 }
 
 impl NativeAudioInput {
-    fn new() -> Self {
+    fn new(policy: CapturePolicy) -> Self {
         let (sender, changes) = sync_channel(CHANGE_QUEUE_CAPACITY);
         Self {
             sender,
@@ -211,6 +222,7 @@ impl NativeAudioInput {
             restarted: Arc::default(),
             listeners: None,
             last_reconcile: Instant::now(),
+            policy,
         }
     }
 }
@@ -271,6 +283,17 @@ impl AudioInputSystem for NativeAudioInput {
             id: window.id,
         })
     }
+
+    fn capture_context(&self, app: &App, window: Option<&Window>) -> CaptureContext {
+        self.policy
+            .decision(
+                PrivacyScope::AllEvents,
+                app,
+                window.and_then(|window| window.id),
+                window.and_then(|window| window.title.as_deref()),
+            )
+            .capture_context()
+    }
 }
 
 struct Output<'a> {
@@ -279,16 +302,16 @@ struct Output<'a> {
 }
 
 impl Output<'_> {
-    fn send(&self, data: EventData, app: App, window: Option<Window>) -> Result<(), Unsent> {
+    fn send(&self, data: EventData, open: OpenUse, window: Option<Window>) -> Result<(), Unsent> {
         let sent = self.sender.try_send(RawEvent {
             observed_at: None,
             source: SOURCE.to_owned(),
             event_type: data.event_type().to_owned(),
-            app,
+            app: open.app,
             window,
             element: None,
             data,
-            capture_context: Default::default(),
+            capture_context: open.context,
         });
         sent.map_err(|error| match error {
             TrySendError::Full(_) => Unsent::Full,
@@ -296,8 +319,9 @@ impl Output<'_> {
         })
     }
 
-    fn stop(&self, app: App) -> Result<(), Unsent> {
-        self.send(EventData::AudioInputStop(EmptyData {}), app, None)
+    /// A stop repeats its start's app and page, so the filters judge both alike.
+    fn stop(&self, open: &OpenUse) -> Result<(), Unsent> {
+        self.send(EventData::AudioInputStop(EmptyData {}), open.clone(), None)
     }
 }
 
@@ -382,15 +406,17 @@ fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output
     }
     let mut uses = lock(uses);
     uses.open
-        .retain(|key, app| current.contains_key(key) || output.stop(app.clone()).is_err());
+        .retain(|key, open| current.contains_key(key) || output.stop(open).is_err());
     for (key, app) in current {
         if uses.open.contains_key(&key) {
             continue;
         }
         let window = app.pid.and_then(|pid| system.front_window(pid));
+        let context = system.capture_context(&app, window.as_ref());
+        let open = OpenUse { app, context };
         let start = EventData::AudioInputStart(EmptyData {});
-        if output.send(start, app.clone(), window).is_ok() {
-            uses.open.insert(key, app);
+        if output.send(start, open.clone(), window).is_ok() {
+            uses.open.insert(key, open);
         }
     }
 }
@@ -402,7 +428,7 @@ fn close_all(uses: &Mutex<OpenUses>, output: &Output<'_>) {
     for _ in 0..CLOSE_ATTEMPTS {
         let mut uses = lock(uses);
         let mut disconnected = false;
-        uses.open.retain(|_, app| match output.stop(app.clone()) {
+        uses.open.retain(|_, open| match output.stop(open) {
             Ok(()) => false,
             Err(Unsent::Full) => true,
             Err(Unsent::Disconnected) => {
@@ -482,19 +508,29 @@ impl AppKey {
     }
 }
 
-/// The uses recorded as open, each with the app its start named.
+/// A use recorded as open: the app and page its start named.
+#[derive(Clone, Debug)]
+struct OpenUse {
+    app: App,
+    context: CaptureContext,
+}
+
+/// The uses recorded as open.
 #[derive(Default)]
 struct OpenUses {
-    open: BTreeMap<AppKey, App>,
+    open: BTreeMap<AppKey, OpenUse>,
 }
 
 impl OpenUses {
+    /// Uses restored from the store, whose page was not kept.
     fn from_apps(apps: Vec<App>) -> Self {
+        let open = apps.into_iter().map(|app| {
+            let key = AppKey::of(&app);
+            let context = CaptureContext::default();
+            (key, OpenUse { app, context })
+        });
         Self {
-            open: apps
-                .into_iter()
-                .map(|app| (AppKey::of(&app), app))
-                .collect(),
+            open: open.collect(),
         }
     }
 }

@@ -42,19 +42,10 @@ pub fn evaluate_capture_policy(
 ) -> CapturePolicyDecision {
     use CaptureDeniedReason as Reason;
     use CapturePolicyDecision::{Allow, Deny};
-    if !super::matcher::app_is_allowed(app, &[], &[]) {
-        return Deny(Reason::ProtectedApp);
+    if let Some(denied) = deny_app(policy, app) {
+        return Deny(denied);
     }
     let name = app.name.trim().to_lowercase();
-    // Absent `allowed_apps` leaves app selection to the caller's `filter` app lists,
-    // which every caller applies before this evaluator runs.
-    if let Some(allowed_apps) = &policy.allowed_apps
-        && !allowed_apps
-            .iter()
-            .any(|allowed| allowed.to_lowercase() == name)
-    {
-        return Deny(Reason::AppNotAllowed);
-    }
     if matches!(name.as_str(), "google chrome" | "safari") {
         return evaluate_browser(&policy.browser, browser_url);
     }
@@ -70,6 +61,50 @@ pub fn evaluate_capture_policy(
         }
     }
     Allow
+}
+
+/// Evaluates the end of a paired observation, such as `audio_input.stop`, which carries no
+/// window and repeats its start's URL when the start had one. Window rules do not apply
+/// and site rules apply only to that URL, so an end is admitted whenever its start was;
+/// an end whose start a site or window rule dropped can still be admitted on its own.
+#[must_use]
+pub fn evaluate_paired_end_policy(
+    policy: &CapturePolicyConfig,
+    app: &App,
+    browser_url: Option<&str>,
+) -> CapturePolicyDecision {
+    if let Some(denied) = deny_app(policy, app) {
+        return CapturePolicyDecision::Deny(denied);
+    }
+    match browser_url {
+        Some(url)
+            if matches!(
+                app.name.trim().to_lowercase().as_str(),
+                "google chrome" | "safari"
+            ) =>
+        {
+            evaluate_browser(&policy.browser, Some(url))
+        }
+        _ => CapturePolicyDecision::Allow,
+    }
+}
+
+fn deny_app(policy: &CapturePolicyConfig, app: &App) -> Option<CaptureDeniedReason> {
+    if !super::matcher::app_is_allowed(app, &[], &[]) {
+        return Some(CaptureDeniedReason::ProtectedApp);
+    }
+    let name = app.name.trim().to_lowercase();
+    // Absent `allowed_apps` leaves app selection to the caller's `filter` app lists,
+    // which every caller applies before this evaluator runs.
+    policy
+        .allowed_apps
+        .as_ref()
+        .is_some_and(|allowed_apps| {
+            !allowed_apps
+                .iter()
+                .any(|allowed| allowed.to_lowercase() == name)
+        })
+        .then_some(CaptureDeniedReason::AppNotAllowed)
 }
 
 fn evaluate_browser(rules: &BrowserPolicy, raw_url: Option<&str>) -> CapturePolicyDecision {

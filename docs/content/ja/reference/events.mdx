@@ -165,6 +165,12 @@ Zanei は normalize 時に UTF-8 byte 数で上限を判定します。上限ち
 | `bg` | string | 行の周囲で最も多い色。大文字 16 進の `#RRGGBB` |
 | `ink` | string \| null | 文字の色（`#RRGGBB`）。矩形内に `bg` と明確に異なる画素がない場合は null |
 
+### `audio_input` の詳細
+
+`audio_input.start` と `audio_input.stop` は、アプリが音声入力を使い始めた時刻とやめた時刻を記録します。macOS 14 以降で記録し、それより前の版では記録しません。Zanei はマイクを開かず、この event のための権限も要らず、音声・デバイス名・入力の音量を記録しません。アプリは、入力を持つプロセスについて macOS が責任者とみなすアプリです。ブラウザの音声用 helper のような helper プロセスはそのアプリに帰属するので、`app.bundle_id` と `app.name` はそのアプリの他の event と一致します。アプリが分からないプロセスは、自身の実行ファイル名と bundle identifier のままです。アプリのどれかのプロセスが音声入力を使っていれば、そのアプリは使用中です。start の window は、start を記録した時点のそのアプリの最前面のウィンドウです。Chrome と Safari では、Web サイトの規則が start をそのウィンドウが表示しているページ（Zanei が把握している場合）で判定し、stop も同じページで判定します。ページは保存しません。stop は window を持たないので、ウィンドウの題名による規則は stop に当てません。start が記録されれば stop も記録され、Web サイトやウィンドウの規則で start が捨てられた stop だけが単独で記録されることがあります。
+
+アプリごとに start と stop は交互に出ます。停止・一時停止・スリープで記録を順当に止めるときは、まだ音声入力を使っているアプリごとに stop を書きます。記録を開始・再開したとき（スリープからの復帰を含む）は、すでに音声入力を使っているアプリごとに start を書きます。filter が変わったときは、古い filter のもとでこの stop を書き、新しい filter のもとで使用中のアプリの start を書くので、変更で除外されたアプリの使用も閉じます。recorder が異常終了したあとの次の起動では、ストアが使用中と記録しているのにもう使っていないアプリごとに stop を書き、まだ使っているアプリの使用はそのまま続けます。event は、入力が何に使われたかの判断を含みません。
+
 ### クリップボードの帰属
 
 `clipboard.copy` が本文を持つのは、pasteboard 変更が同じプロセスで観測した Command-C と 500 ミリ秒以内に対応するときだけです。それ以外は `origin: "unknown"`、app 帰属なし、本文 null のイベントとして残ります。copy/paste 本文には Secure Input が無効であることが必要で、paste は既知の非 secure Accessibility field も必要です。Chrome incognito・サイト除外中は両方の本文が null です。

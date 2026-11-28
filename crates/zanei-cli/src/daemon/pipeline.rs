@@ -312,6 +312,152 @@ mod tests {
     }
 
     #[test]
+    fn audio_input_follows_app_exclusions_and_keeps_a_stop_flushed_before_exclusion() {
+        let audio_input = |event_type: &str, bundle_id: &str| zanei_collector::RawEvent {
+            app: App {
+                name: bundle_id.to_owned(),
+                bundle_id: Some(bundle_id.to_owned()),
+                pid: Some(1),
+            },
+            window: None,
+            source: "macos.coreaudio".to_owned(),
+            ..raw(
+                event_type,
+                if event_type == "audio_input.start" {
+                    EventData::AudioInputStart(EmptyData {})
+                } else {
+                    EventData::AudioInputStop(EmptyData {})
+                },
+            )
+        };
+        let mut config = Config::default();
+        config.capture.sources = vec![CaptureSource::AudioInput];
+        config
+            .filter
+            .exclude_apps
+            .push("com.example.Excluded".to_owned());
+        let output = NamedTempFile::new().expect("temporary output");
+        let path = output.path().to_owned();
+        let file = output.reopen().expect("reopen output");
+        let mut pipeline =
+            Pipeline::stream(&config, Box::new(BufWriter::new(file))).expect("pipeline");
+        let send = |event| pipeline.sender().send(event).expect("audio input event");
+
+        send(audio_input("audio_input.start", "com.example.Excluded"));
+        send(audio_input("audio_input.start", "us.zoom.xos"));
+        send(audio_input("audio_input.stop", "us.zoom.xos"));
+        // The order a filter reload uses: the stop is persisted before Zoom is excluded.
+        pipeline.flush().expect("flush stops");
+        let mut replacement = config.filter.clone();
+        replacement.exclude_apps.push("us.zoom.xos".to_owned());
+        pipeline
+            .replace_filter(&replacement)
+            .expect("replace filter");
+        send(audio_input("audio_input.start", "us.zoom.xos"));
+        pipeline.shutdown().expect("shutdown");
+
+        let output = fs::read_to_string(path).expect("read output");
+        let events = output
+            .lines()
+            .map(|line| serde_json::from_str::<Event>(line).expect("stored event"))
+            .map(|event| (event.event_type, event.app.name))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events,
+            [
+                ("audio_input.start".to_owned(), "us.zoom.xos".to_owned()),
+                ("audio_input.stop".to_owned(), "us.zoom.xos".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn audio_input_stop_is_kept_exactly_when_its_start_is_under_site_and_window_rules() {
+        let config = Config::from_toml(
+            r#"
+[capture]
+sources = ["audio_input"]
+[filter.capture_policy.browser]
+mode = "rules"
+default_policy = "block"
+on_url_unavailable = "block"
+block_auth = false
+block_payments = false
+allow_list = [{ host = "meet.google.com", path_prefix = "/", match_subdomains = false }]
+block_list = []
+[filter.capture_policy.ide]
+block_env_files = true
+on_file_name_unavailable = "block"
+"#,
+        )
+        .expect("site rules config");
+        let event = |start: bool, name: &str, title: Option<&str>, url: Option<&str>| {
+            let data = if start {
+                EventData::AudioInputStart(EmptyData {})
+            } else {
+                EventData::AudioInputStop(EmptyData {})
+            };
+            zanei_collector::RawEvent {
+                app: App {
+                    name: name.to_owned(),
+                    bundle_id: None,
+                    pid: Some(1),
+                },
+                window: title.map(|title| Window {
+                    title: Some(title.to_owned()),
+                    id: Some(2),
+                }),
+                source: "macos.coreaudio".to_owned(),
+                capture_context: zanei_core::schema::CaptureContext {
+                    url: url.map(Into::into),
+                    surface: None,
+                },
+                ..raw(data.event_type(), data)
+            }
+        };
+        let output = NamedTempFile::new().expect("temporary output");
+        let path = output.path().to_owned();
+        let file = output.reopen().expect("reopen output");
+        let mut pipeline =
+            Pipeline::stream(&config, Box::new(BufWriter::new(file))).expect("pipeline");
+        let meet = Some("https://meet.google.com/abc-defg-hij");
+        let other = Some("https://video.example.com/room");
+        for raw in [
+            // An allowed site: the stop repeats the start's page and is kept with it.
+            event(true, "Google Chrome", Some("Meet - Weekly"), meet),
+            event(false, "Google Chrome", None, meet),
+            // A blocked site: both are dropped.
+            event(true, "Google Chrome", Some("Room"), other),
+            event(false, "Google Chrome", None, other),
+            // An editor window with a file name: the stop has no window and is kept too.
+            event(true, "Cursor", Some("main.rs — project"), None),
+            event(false, "Cursor", None, None),
+            // A use restored from the store carries no page; its start was kept, so is it.
+            event(false, "Safari", None, None),
+        ] {
+            pipeline.sender().send(raw).expect("audio input event");
+        }
+        pipeline.shutdown().expect("shutdown");
+
+        let output = fs::read_to_string(path).expect("read output");
+        let events = output
+            .lines()
+            .map(|line| serde_json::from_str::<Event>(line).expect("stored event"))
+            .map(|event| format!("{} {}", event.event_type, event.app.name))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events,
+            [
+                "audio_input.start Google Chrome",
+                "audio_input.stop Google Chrome",
+                "audio_input.start Cursor",
+                "audio_input.stop Cursor",
+                "audio_input.stop Safari",
+            ]
+        );
+    }
+
+    #[test]
     fn store_pipeline_flushes_pending_events_during_shutdown() {
         let mut config = Config::default();
         config.capture.sources = vec![CaptureSource::App];

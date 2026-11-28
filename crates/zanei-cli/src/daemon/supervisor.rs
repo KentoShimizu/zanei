@@ -42,18 +42,21 @@ pub(super) enum CollectorKind {
     Chrome,
     Workspace,
     EventTap,
+    AudioInput,
 }
 
-pub(super) const START_ORDER: [CollectorKind; 5] = [
+pub(super) const START_ORDER: [CollectorKind; 6] = [
     CollectorKind::ContentSnapshot,
     CollectorKind::Ax,
     CollectorKind::Chrome,
+    CollectorKind::AudioInput,
     CollectorKind::Workspace,
     CollectorKind::EventTap,
 ];
 
-pub(super) const STOP_ORDER: [CollectorKind; 5] = [
+pub(super) const STOP_ORDER: [CollectorKind; 6] = [
     CollectorKind::Workspace,
+    CollectorKind::AudioInput,
     CollectorKind::Chrome,
     CollectorKind::Ax,
     CollectorKind::ContentSnapshot,
@@ -88,6 +91,7 @@ impl CollectorSet {
                 CollectorKind::Chrome => {
                     start_collector(&mut self.chrome, sender, &mut self.start_errors, now);
                 }
+                CollectorKind::AudioInput => self.start_audio_input(sender, now),
                 CollectorKind::Workspace => {
                     if !self
                         .producer_failures
@@ -115,6 +119,21 @@ impl CollectorSet {
             now,
             self.eventtap_start_gate,
         );
+    }
+
+    pub(crate) fn start_audio_input(&mut self, sender: &SyncSender<RawEvent>, now: Instant) {
+        start_collector(&mut self.audio_input, sender, &mut self.start_errors, now);
+    }
+
+    /// Stops audio input with the stop of every open use forwarded to the pipeline.
+    /// Returns whether it was running.
+    pub(crate) fn stop_audio_input(&mut self) -> bool {
+        let running = self
+            .audio_input
+            .as_ref()
+            .is_some_and(|audio_input| audio_input.running);
+        stop_collector(&mut self.audio_input, StopMode::Drain);
+        running
     }
 
     pub(crate) fn stop(&mut self) {
@@ -151,6 +170,7 @@ impl CollectorSet {
                 }
                 CollectorKind::Ax => stop_collector(&mut self.ax, mode),
                 CollectorKind::Chrome => stop_collector(&mut self.chrome, mode),
+                CollectorKind::AudioInput => stop_collector(&mut self.audio_input, mode),
                 CollectorKind::Workspace => stop_collector(&mut self.workspace, mode),
                 CollectorKind::EventTap => stop_collector(&mut self.eventtap, mode),
             }
@@ -189,6 +209,13 @@ impl CollectorSet {
         supervise_browser_collector(
             &mut self.chrome,
             &self.browser_targets,
+            sender,
+            permissions,
+            &mut self.start_errors,
+            now,
+        )?;
+        supervise_collector(
+            &mut self.audio_input,
             sender,
             permissions,
             &mut self.start_errors,

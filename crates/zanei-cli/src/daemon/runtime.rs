@@ -125,6 +125,7 @@ pub fn run_daemon(
             main_thread_observers,
         ))
     })?;
+    collectors.restore_audio_input(&reader, config.output.retention_hours)?;
     let mut runtime_degraded = BTreeMap::new();
     apply_retention(
         &mut writer,
@@ -398,10 +399,7 @@ impl ActiveDaemon<'_> {
                 let retention_promoted = match self.config_watcher.reload_if_changed() {
                     Ok(Some(config)) => {
                         let previous_capabilities = self.collectors.required_capabilities();
-                        // Replace the downstream privacy filter first: events admitted by the old
-                        // collector policy, including queued events, must use the new filter.
-                        self.pipeline.replace_filter(&config.filter)?;
-                        self.collectors.replace_filter(config.filter.clone());
+                        self.replace_filter(&config.filter)?;
                         queue_permission_expansion(
                             &previous_capabilities,
                             &self.collectors.required_capabilities(),
