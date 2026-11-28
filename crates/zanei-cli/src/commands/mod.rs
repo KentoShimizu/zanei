@@ -6,6 +6,7 @@ mod control;
 mod doctor;
 mod filter;
 mod human_text;
+mod meeting;
 mod output;
 mod purge;
 mod read;
@@ -81,6 +82,7 @@ pub(crate) fn run_with_app_directory(
         Command::Pause(args) => control::pause(&paths.store, args.duration.as_deref(), cli.quiet),
         Command::Resume => control::resume(&paths.store, cli.quiet),
         Command::Status => status::run(&paths, cli.json),
+        Command::Meeting(args) => meeting::run(&paths.store, args.command, cli.quiet),
         Command::Record(args) => record::run(&paths.config, args),
         Command::Query(args) => read::query(&paths.config, &paths.store, args, cli.json, cli.quiet),
         Command::Timeline(args) => {

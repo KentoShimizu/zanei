@@ -1,6 +1,7 @@
 mod capability;
 
 pub mod config;
+pub mod meeting;
 pub mod normalize;
 pub mod privacy;
 pub mod schema;

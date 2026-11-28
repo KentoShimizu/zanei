@@ -9,8 +9,9 @@ use assert_cmd::Command;
 use tempfile::TempDir;
 use time::OffsetDateTime;
 use zanei_core::config::Config;
+use zanei_core::meeting::MeetingRequest;
 use zanei_core::normalize::normalize;
-use zanei_core::schema::{App, EmptyData, EventData, KNOWN_EVENT_TYPES, RawEvent};
+use zanei_core::schema::{App, CallId, EmptyData, EventData, KNOWN_EVENT_TYPES, RawEvent};
 use zanei_core::store::{
     DaemonState, PAUSE_INDEFINITE, QueryFilter, StoreFormat, StoreReader, StoreWriter,
 };
@@ -135,6 +136,7 @@ fn status_json_stdout_matches_integration_snapshot() {
     "content_snapshot": false,
     "ocr": null
   }},
+  "meeting": null,
   "permissions_ok": true
 }}"#,
         store_path, store_size,
@@ -163,6 +165,46 @@ fn status_ignores_orphaned_heartbeat_retention() {
 
     assert_eq!(output.status.code(), Some(4));
     assert_eq!(value["store"]["retention_hours"], 1);
+}
+
+#[test]
+fn meeting_commands_reach_the_running_recorder_and_are_refused_without_one() {
+    let fixture = Fixture::populated();
+    let call_id = CallId::generate();
+
+    let refused = fixture
+        .command()
+        .args(["meeting", "record", call_id.as_str()])
+        .output()
+        .expect("meeting record without a recorder");
+    assert_eq!(refused.status.code(), Some(4));
+    assert_eq!(
+        fixture
+            .open_writer()
+            .take_meeting_requests()
+            .expect("queue"),
+        []
+    );
+
+    let _store_owner = fixture.hold_store_owner();
+    for arguments in [
+        vec!["meeting", "record", call_id.as_str()],
+        vec!["meeting", "stop", call_id.as_str()],
+        vec!["meeting", "prepare"],
+    ] {
+        fixture.command().args(&arguments).assert().success();
+    }
+    assert_eq!(
+        fixture
+            .open_writer()
+            .take_meeting_requests()
+            .expect("queue"),
+        [
+            MeetingRequest::Record(call_id.clone()),
+            MeetingRequest::Stop(call_id),
+            MeetingRequest::Prepare,
+        ]
+    );
 }
 
 #[test]
@@ -660,6 +702,8 @@ fn every_public_command_classifies_invalid_arguments_as_usage_errors() {
         &["stop", "unexpected"],
         &["pause", "--for", "bogus"],
         &["resume", "unexpected"],
+        &["meeting", "record", "not-a-call-id"],
+        &["meeting", "stop"],
         &["status", "unexpected"],
         &["record", "--format", "xml", "--stream"],
         &["query", "--limit", "invalid"],

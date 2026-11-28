@@ -124,6 +124,15 @@ CREATE TABLE IF NOT EXISTS daemon_state_adoption_pending (
     id INTEGER PRIMARY KEY CHECK (id = 1)
 );
 
+-- Commands from `zanei meeting`. Every writer open creates it, so stores from earlier releases
+-- gain it without a schema version (a bump would make the context page report Incompatible).
+CREATE TABLE IF NOT EXISTS meeting_requests (
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL CHECK (kind IN ('record', 'stop', 'prepare')),
+    call_id TEXT,
+    CHECK ((kind = 'prepare') = (call_id IS NULL))
+);
+
 CREATE TABLE IF NOT EXISTS meta (
     schema_version INTEGER NOT NULL
 );

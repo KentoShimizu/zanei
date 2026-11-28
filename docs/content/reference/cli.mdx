@@ -18,6 +18,7 @@ All functionality lives in a single binary, `zanei`: daemon control, permission 
 | [`stop`](#stop) | Stop recording and unregister (data kept) |
 | [`pause`](#pause) / [`resume`](#resume) | Temporarily suspend / resume recording |
 | [`status`](#status) | Daemon state, event counts, store info |
+| [`meeting`](#meeting) | Start, stop, or prepare transcription of a call |
 | [`record`](#record) | Foreground capture to stdout/file (debug & piping) |
 | [`query`](#query) | Retrieve raw events with filters |
 | [`timeline`](#timeline) | LLM-ready, token-budgeted timeline |
@@ -352,6 +353,7 @@ Human-readable output shows the current app/site scope next to enabled `TEXT CON
   "degraded": {},
   "store": { "path": "~/.local/state/zanei/store.sqlite", "size_bytes": 5242880, "retention_hours": 48, "oldest_event_ts": "2026-08-14T09:00:00.000Z", "encryption": "sqlcipher" },
   "capture": { "sources": ["app", "window", "ui", "input", "browser", "audio_input"], "text_content": false, "content_snapshot": false, "ocr": null },
+  "meeting": null,
   "permissions_ok": true
 }
 ```
@@ -387,6 +389,7 @@ The JSON object always has the following fields. `integer` values are non-negati
 | `capture.text_content` | boolean | Text-content opt-in from the current configuration. Never null |
 | `capture.content_snapshot` | boolean | Frontmost-window content-snapshot opt-in from the current configuration. Independent from `capture.sources`; never null |
 | `capture.ocr` | `"on"` \| `"off"` \| `"unavailable"` \| null | Text-recognition fallback state from a fresh heartbeat whose instance matches the current owner: `on` when Screen Recording is granted on macOS 14 or later, `off` when it is not granted, `unavailable` when the recorder reports `capture_screen` as unavailable (below macOS 14). Null when `capture.content_snapshot` is false or the recorder has not reported the state, including when no such heartbeat is available. Not part of `permissions_ok` or `degraded` |
+| `meeting` | object \| null | Call transcription from a fresh heartbeat whose instance matches the current owner; null otherwise, and when that recorder does not report it. `availability` is `"available"`, `{"action_required": [...]}` with `microphone`, `audio_capture`, or `speech_model` (fixed by [`meeting prepare`](#meeting)), or `{"unavailable": <reason>}` with `os_too_old`, `no_apple_silicon`, `locale_unsupported`, or `source_off`. `state` is `"idle"`, `{"awaiting_consent": {call_id, app, expires_at}}`, or `{"recording": {call_id, app, started_at}}`, where `app` is `{name, bundle_id}`. Not part of `permissions_ok` |
 | `permissions_ok` | boolean | Available permission snapshot from a fresh heartbeat whose instance matches the current owner; otherwise, including when the snapshot is absent or the heartbeat is stale, future, or missing, a local probe. Never null |
 
 Human-readable output is a fixed set of lines rather than a table selected with `--format`:
@@ -407,6 +410,7 @@ Human-readable output is a fixed set of lines rather than a table selected with 
 | `STORE` | `store.path`, followed by ` (encrypted)` or ` (plaintext; the recorder encrypts it on its next start)` when `store.encryption` is not null |
 | `TEXT CONTENT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N)` or `off (opt-in: zanei config set capture.text_content true)` |
 | `CONTENT SNAPSHOT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N), ocr: <state>` or `off (opt-in: zanei config set capture.content_snapshot true)`. `<state>` is `on`, `off (Screen Recording not granted)`, `unavailable (macOS 14+)`, or `unknown` when `capture.ocr` is null |
+| `MEETING` | `<availability>, <state>` from `meeting`, or `-` when null |
 | `PERMISSIONS OK` | `true` or `false` |
 | `COLLECTOR FAILURES` | `none` for an empty map; `-` when the store cannot be read; otherwise followed by one indented `component: count` line per entry |
 | `DEGRADED` | `false` for an empty map; otherwise `true` followed by one indented `component: reason` line per entry |
@@ -426,6 +430,18 @@ zanei start
 Use the configured store path instead of the default path when applicable. The moved file remains available for investigation; the new store is empty.
 
 `store_locked` with a missing or mismatched key is recovered the same way: the new store is created with the existing key, or with a new key if none exists. Losing the key loses at most the retention window (48 hours by default) of data. When `degraded.store` says the login Keychain is locked, unlock it and retry instead of moving the store. The recorder never shows Keychain dialogs, so `zanei start` fails while the Keychain is locked; `zanei status` and `zanei query` may show the macOS unlock dialog. `zanei doctor` reports the key state.
+
+## `meeting`
+
+Sends a command about call transcription to the running recorder. Transcription needs `transcript` in [`capture.sources`](/reference/config#capture). The recorder offers each detected call for transcription; these commands answer it.
+
+```bash
+zanei meeting record <CALL_ID>   # transcribe this call
+zanei meeting stop <CALL_ID>     # stop transcribing it
+zanei meeting prepare            # ask for the microphone and system audio permissions, fetch the speech model
+```
+
+`CALL_ID` is the `call_id` the recorder reports in [`status --json`](#status) (`meeting.state`) and in `transcript.*` events: `call_` followed by a ULID. Anything else is a usage error (code 2). The command only queues the request for the recorder, which reads it within about a second; it exits with code 0 once queued and does not wait for the outcome, which appears in `status`. `record` is honored only while the call is in progress and not being transcribed. Like `pause`, `meeting` needs a running recorder and exits with **code 4** when there is none, queuing nothing.
 
 ## `record`
 
