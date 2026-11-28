@@ -1,116 +1,115 @@
 ---
 title: FAQ
-description: プライバシー・ブラウザ対応・データアクセス・対応 OS・トラブルシューティングに関するよくある質問。
+description: プライバシー、対応するブラウザ、データの読み方、対応する OS、困ったときの対処についてのよくある質問。
 ---
 
 ## これはキーロガーですか？
 
-いいえ。キー入力の内容は、opt-in（`text_content = true`）しない限り捕捉されません。既定で記録されるのは入力があった事実とフィールド種別だけです。`capture.text_content` が未設定なら、対話式のバックグラウンド `start` が記録するかどうかを一度だけ確認します（既定は記録しない。正確な条件は [CLI リファレンス](/ja/reference/cli#start)）。`zanei config set capture.text_content <true|false>` でいつでも変更できます。opt-in してもパスワード欄は除外されます。有効な redactor が置換するのはルールに一致する値だけで、氏名・電話番号・FAX 番号・住所は削除しません。露出の制限には capture-time フィルタと保持期間を使ってください。データはマシンの外に出ません。[プライバシーモデル](/ja/guides/privacy)参照。
+いいえ。入力した内容は、`text_content = true` にしない限り記録しません。既定で記録するのは、入力したことと、入力欄の種類だけです。`capture.text_content` がまだ決まっていなければ、対話式のバックグラウンドの `start` が、記録するかを一度だけたずねます（既定は記録しない。条件は [CLI リファレンス](/ja/reference/cli#start)）。あとから `zanei config set capture.text_content <true|false>` でいつでも変えられます。
+
+有効にしても、パスワード欄は記録しません。置き換えの規則が置き換えるのは、規則に合う値だけです。氏名、電話番号、FAX 番号、住所は消しません。記録する範囲を狭めるには、記録するときのフィルタと保持期間を使ってください。データがこの Mac の外に出ることはありません。[プライバシーモデル](/ja/guides/privacy)を参照してください。
 
 ## データはどこへ行きますか？
 
-ローカルの SQLite ファイル（`~/.local/state/zanei/store.sqlite`）だけに保存され、ほかの場所には置かれません。このファイルは暗号化されており、鍵はログインキーチェーンにあります。バイナリにはデータを送信する機能自体がなく、エンドポイントもテレメトリもアカウントもありません。既定では 48 時間で自動削除されます。
+ローカルの SQLite のファイル（`~/.local/state/zanei/store.sqlite`）にだけ保存します。このファイルは暗号化してあり、鍵はログインキーチェーンにあります。Zanei にはデータを外に送る機能がなく、送り先も、利用状況の送信も、アカウントもありません。既定では 48 時間で自動的に消えます。
 
-## スクリーンショットを取りますか？
+## スクリーンショットを撮りますか？
 
-Zanei はスクリーンショットや動画を保存しません。content snapshot を有効にすると、Zanei は macOS の画面収録権限を一度だけ求めます。許可すると、Accessibility から読めるテキストが少なすぎるウィンドウでは、画面の画素からテキストを読み取ります。対象のウィンドウ 1 つだけをメモリ上に取り込み、この Mac 上の Apple Vision で文字を認識し、テキストとその画面上の配置（位置と色）だけを残して、画像はすぐに破棄します。画像をディスクに書き込むことも、外部に送ることもありません。画面収録を許可しなければ、このフォールバックは動きません。 content snapshot は別の opt-in で、snapshot の規則はこのフォールバックにもすべて適用されます。[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)と[画面収録の権限](/ja/guides/permissions#画面収録)を参照してください。
+Zanei はスクリーンショットも動画も保存しません。content snapshot を有効にすると、macOS の画面収録の権限を一度だけ求めます。許可すると、アクセシビリティから読めるテキストが少なすぎるウィンドウでは、画面の画素からテキストを読みます。そのウィンドウ 1 つだけをメモリに取り込み、この Mac の中の Apple Vision で文字を読み、テキストと画面上の配置（位置と色）だけを残して、画像はすぐに捨てます。画像をディスクに書くことも、外に送ることもありません。
 
-## どのアプリから content snapshot を取得できますか？
+画面収録を許可しなければ、この読み方はしません。content snapshot は別に有効にする設定で、snapshot の規則はこの読み方にもすべて当てはまります。[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)と[画面収録の権限](/ja/guides/permissions#画面収録)を参照してください。
 
-macOS Accessibility で有用なテキストを公開する app です。画面収録を許可していれば、テキストを独自に描画して Accessibility にほとんど公開しない app も、文字認識フォールバックで読めます。このフォールバックはウィンドウの内容要素を Accessibility から知る必要があるため、内容要素をまったく公開しないウィンドウは対象外です。対応範囲は app と UI 実装によって異なります。`zanei apps` は選択候補を表示しますが、読み取り可能な text の存在を保証しません。snapshot は前面ウィンドウの可視範囲で、document 全体ではありません。private window を確実に判定できないため、Safari・Firefox・Brave・Edge・Vivaldi・Arc は既定で snapshot scope 外です。サイトフィルタはChromeとSafariに適用します。他のbrowserはapp scopeで制御します。
+## どのアプリから content snapshot を取れますか？
 
-## どのブラウザの URL が取れますか？Safari は？
+macOS のアクセシビリティで、意味のあるテキストを出しているアプリです。画面収録を許可していれば、自分でテキストを描いていてアクセシビリティにほとんど出さないアプリも、文字認識で読めます。ただし文字認識も、ウィンドウの中身の要素をアクセシビリティから知る必要があります。中身の要素をまったく出さないウィンドウは読めません。
 
-単体利用・組み込み利用の両方でChromeとSafariに対応します。Chromeのwindow modeでincognitoのURLイベントと本文を抑止します。Safariのプライベート状態は不明として扱い、プライベート閲覧の除外は保証しません。FirefoxのURL取得は未実装です。詳細とブラウザ別の表は[イベントリファレンス](/ja/reference/events#ブラウザの-url-捕捉)へ。
+どこまで読めるかは、アプリとその作りによって違います。`zanei apps` は選べるアプリを一覧しますが、読めるテキストがあるとは限りません。snapshot が読むのは前面のウィンドウの見えている部分で、文書の全体ではありません。
 
-## 特定のアプリやサイトを記録から外すには？
+Safari、Firefox、Brave、Edge、Vivaldi、Arc は、プライベートウィンドウを確かに見分けられないので、既定で snapshot の範囲の外です。サイトのフィルタは Chrome と Safari に効きます。ほかのブラウザは、アプリの範囲で決めてください。
+
+## どのブラウザの URL を記録できますか？Safari は？
+
+Chrome と Safari です。単体で使うときも、ほかのアプリに組み込んで使うときも同じです。Chrome はウィンドウのモードを見て、シークレットウィンドウの URL のイベントと本文を記録しません。Safari はプライベートかどうかが分からないので、プライベートウィンドウを除けるとは限りません。Firefox の URL は記録しません。ブラウザごとの表は[イベントリファレンス](/ja/reference/events#ブラウザの-url-の記録)にあります。
+
+## 特定のアプリやサイトを記録しないようにするには？
 
 ```bash
 zanei filter exclude-app add com.example.app
 zanei filter exclude-site add example.com
 ```
 
-これらは capture-time フィルタで、該当イベントはストアに書き込まれる前に破棄されます。後から掃除する必要はありません。パスワードマネージャは既定で除外済みです。[フィルタ](/ja/guides/filters)参照。
+このフィルタは記録するときに効き、合うイベントはストアに書く前に捨てます。あとで消す必要はありません。パスワードマネージャは、はじめから除外しています。[フィルタ](/ja/guides/filters)を参照してください。
 
-## opt-in すれば Electron や Chromium 系のアプリでも本文は取れますか？
+## 入力内容の記録を有効にすれば、Electron や Chromium 系のアプリでも本文を取れますか？
 
-たいてい取れます。Claude / Slack / VS Code などの Electron アプリでも、Electron ではない
-Chromium 系アプリでも同様です。これらのアプリは支援クライアントから要求があって初めて
-アクセシビリティツリーを構築するため、そうでなければ入力欄が macOS Accessibility からは
-「種類不明」に見えます。Zanei は observer を attach する際にアプリ要素の role を読み、これが
-Chromium にとってツリー構築の合図になります。ツリーは非同期に現れるため、1 秒後にフォーカス要素を
-読み直します。内容記録の opt-in が有効な間は、その opt-in のフィルタが許可するすべてのアプリに対して
-`AXManualAccessibility` の設定も試みます。Electron アプリはこれに応じてツリーを構築し、この属性に
-対応しないアプリは unsupported を返すだけで影響を受けません。
-これにより対象の打鍵本文が他と同様に記録されます。Zanei は種類を確認できない欄の本文は
-記録しないため、パスワード欄は除外されたままです。`capture.text_content` を変更したら Zanei を
-再起動してください。
+たいてい取れます。Claude、Slack、VS Code などの Electron のアプリでも、Electron でない Chromium 系のアプリでも同じです。
 
-## 一部の Chromium 系アプリで入力本文や content snapshot が捕捉されないのはなぜですか？
+これらのアプリは、支援技術のクライアントから求められて初めてアクセシビリティの情報を作ります。そのままでは、入力欄が macOS のアクセシビリティから「種類が分からない」ものに見えます。Zanei はアプリを見始めるときにアプリの要素の種類を読み、これを合図に Chromium が情報を作ります。情報は少し遅れて現れるので、1 秒後にフォーカスのある要素を読み直します。内容の記録を有効にしている間は、その設定のフィルタが許すすべてのアプリに `AXManualAccessibility` を設定してみます。Electron のアプリはこれで情報を作り、この属性に対応しないアプリは「対応していない」と返すだけで影響はありません。
 
-Chromium 系アプリは、外部クライアントからのアクセシビリティ要求を無視するように作ることができ、
-統合自体を無効にしているアプリもあります。アプリが content tree を公開しない
-場合、その content の入力本文（`ui.value` / `data.text`）と content snapshot（`content.snapshot`）は
-欠落します。snapshot の文字認識フォールバックも同じ tree を頼りにするため、この場合は動きません。キー入力があった事実（`input.key` の回数
-など）は引き続き記録されます。クリックは AX hit-testing が機能する範囲でのみ記録されます。クリップボード
-のコピー／ペーストイベントは、本文が省略される場合も記録されます。コピー本文は macOS pasteboard から
-直接取得し、`capture.text_content` が有効で、コピー元 window で text capture が許可されている場合にだけ
-記録できます。この経路に AX tree は不要です。ペースト本文には、貼り付け先 window で同じ text-capture 条件が
-適用され、さらに AX が貼り付け先を text field と分類できる必要があります。分類できなければ、ペーストイベント
-の本文は `null` になります。
+こうして、対象の入力は他のアプリと同じように記録します。Zanei は種類を確かめられない欄の本文を記録しないので、パスワード欄は記録されません。`capture.text_content` を変えたら Zanei を起動し直してください。
 
-## テキストの変化を通知しないアプリでも入力本文は取れますか？
+## 一部の Chromium 系のアプリで、入力の本文や content snapshot が記録されないのはなぜですか？
 
-フォーカス中の入力欄の値を macOS Accessibility に公開しているアプリなら取れます。支援クライアントから
-入力欄を読めても、フォーカスの移動や本文の変化を通知しないアプリがあります。Zanei はキー入力・Return・
-クリック・ウィンドウ切り替えの少し後にフォーカス中の入力欄を読み、操作のない間に定期的に読むことは
-ありません。こうした入力欄にも、他の入力欄と同じ認可・フィルタ・redaction で `ui.focus` と `ui.value`
-が記録されます。`capture.text_content` が無効なら、`ui.value` に記録されるのは文字数だけです。
+Chromium 系のアプリは、外のクライアントからのアクセシビリティの求めを無視するように作れます。この仕組みをまったく使わないアプリもあります。アプリが中身の情報を出さないと、その中身の入力の本文（`ui.value` / `data.text`）と content snapshot（`content.snapshot`）は記録できません。snapshot の文字認識も同じ情報を頼りにするので、この場合は使えません。
 
-これはベストエフォートです。
+それでも、キーを入力したこと（`input.key` の回数など）は記録します。クリックは、アクセシビリティでクリックした場所の要素を調べられる範囲でだけ記録します。クリップボードのコピーと貼り付けのイベントは、本文がなくても記録します。
 
-- Zanei が読む前に入力して送信（Return など）したテキストは失われることがあります。読み取り済みの
-  テキストは、送信後にアプリが入力欄を空にしても保持されます。
-- Zanei がその入力欄を把握する前の入力は本文として記録されません。最初に読んだ値が起点になります。
-- この方法で読むのはフォーカス中の入力欄だけで、ウィンドウに表示されている他のテキストは読みません。
+- コピーの本文は macOS のクリップボードから直接読みます。`capture.text_content` が有効で、コピー元のウィンドウで本文の記録が許されているときだけ記録できます。この読み方にアクセシビリティの情報は要りません。
+- 貼り付けの本文には、貼り付け先のウィンドウに同じ条件が当てはまり、さらにアクセシビリティで貼り付け先がテキストの入力欄だと分かる必要があります。分からなければ、貼り付けのイベントの本文は `null` です。
+
+## テキストの変化を知らせないアプリでも、入力の本文を取れますか？
+
+フォーカスのある入力欄の値を macOS のアクセシビリティに出しているアプリなら取れます。入力欄は読めても、フォーカスの移動や本文の変化を知らせないアプリがあります。Zanei は、キー入力、Return、クリック、ウィンドウの切り替えの少し後に、フォーカスのある入力欄を読みます。操作がない間に定期的に読むことはありません。こうした入力欄にも、ほかの入力欄と同じ確認、フィルタ、置き換えを当てて、`ui.focus` と `ui.value` を記録します。`capture.text_content` が無効なら、`ui.value` に記録するのは文字数だけです。
+
+この読み方は取りこぼすことがあります。
+
+- Zanei が読む前に入力して送った（Return など）テキストは、失われることがあります。読んだあとのテキストは、送ったあとにアプリが欄を空にしても残ります。
+- Zanei がその欄を知る前の入力は、本文として記録しません。最初に読んだ値から始まります。
+- この方法で読むのはフォーカスのある入力欄だけで、ウィンドウに表示されたほかのテキストは読みません。
 
 ## ストアを直接読んでもいいですか？
 
-稼働中のストアは [SQLCipher](https://www.zetetic.net/sqlcipher/)（AES-256）で暗号化されています。鍵は「Zanei store key」としてログインキーチェーンにあり、この Mac の外には出ません。そのため、バックアップや同期フォルダ、別のマシンにあるファイルのコピーは、鍵なしでは読めません。
+動いているストアは [SQLCipher](https://www.zetetic.net/sqlcipher/)（AES-256）で暗号化してあります。鍵は「Zanei store key」としてログインキーチェーンにあり、この Mac の外には出ません。そのため、バックアップや同期フォルダ、別の Mac にあるファイルのコピーは、鍵がなければ読めません。
 
-自分のツールで中身を見るには、平文の SQLite スナップショットを書き出します。
+自分のツールで中を見るには、平文の SQLite のファイルに書き出します。
 
 ```bash
 zanei export --format sqlite --since 24h --out snapshot.sqlite
 ```
 
-稼働中のストアと同じテーブルを持ち、`sqlite3`、DB Browser for SQLite、各言語の SQLite バインディングで開けます。`zanei query --store snapshot.sqlite` でも読めます。スナップショットは暗号化されていないので、他のエクスポートと同じように扱ってください。scope 内なら content-snapshot 本文も含みます。共有・外部処理から除くには、たとえば `--types app.*,window.*,ui.*,input.*,browser.*,clipboard.*` で他の family だけを選びます。多くの用途では引き続き `zanei query --format jsonl` のほうが簡単で、バージョン間で変わり得る内部テーブル構造ではなく、安定したイベントエンベロープの上に乗れます。
+テーブルの作りは動いているストアと同じで、`sqlite3`、DB Browser for SQLite、各言語の SQLite ライブラリで開けます。`zanei query --store snapshot.sqlite` でも読めます。このファイルは暗号化していないので、ほかの書き出しと同じように扱ってください。範囲に入っていれば、content snapshot の本文も入ります。共有や外での処理で本文を外すには、たとえば `--types app.*,window.*,ui.*,input.*,browser.*,clipboard.*` で、ほかの種類だけを選びます。
 
-## ChatGPT の Computer History と何が違いますか？
+たいていの用途では、`zanei query --format jsonl` のほうが手軽です。版によって変わるかもしれない中のテーブルの作りに頼らず、安定したイベントの形で読めます。
 
-発想は同じで、どちらも自分の行動を AI の文脈にします。違うのはアーキテクチャです。Zanei はオープンソースで、保存はローカルのみ、クラウド処理はなく、接続先も特定のアシスタントに縛られません（CLI / skill / MCP）。構造化された LLM-ready データを返すところまでが Zanei の仕事で、解釈は接続した agent が行います。
+## ChatGPT の Computer History とどう違いますか？
 
-## Windows や Linux では動きますか？
+考え方は同じで、どちらも自分の操作を AI が使える文脈にします。違いは作りです。Zanei はオープンソースで、データはローカルにだけ保存し、クラウドでは処理せず、特定のアシスタントにしばられません（CLI、skill、MCP で使えます）。Zanei がするのは構造化したデータを返すところまでで、読み解くのはつないだエージェントです。
 
-まだです。イベントスキーマは設計上 OS 非依存で、Windows（UI Automation）と Linux（AT-SPI2/evdev、X11 先行）の collector がロードマップにあります。現在は macOS のみです。
+## Windows や Linux で動きますか？
 
-## 会社のマシンで使ってもいいですか？
+まだ動きません。今は macOS だけです。イベントの形は OS によらないように作ってあり、Windows（UI Automation）と Linux（AT-SPI2/evdev、まず X11）で記録する仕組みは今後の予定にあります。
 
-Zanei は自分のマシン上の自分の操作を記録するツールです。会社管理のマシンであれば、所属組織のポリシーに従ってください。他者の監視は想定外の用途であり、地域によっては違法です。
+## 会社の Mac で使ってもいいですか？
 
-## 権限を付与したのに `doctor` が `denied` のままです
+Zanei は、自分の Mac での自分の操作を記録するツールです。会社が管理している Mac なら、会社の決まりに従ってください。ほかの人を見張るための道具ではなく、地域によっては法律に反します。
 
-権限の切り替えは、対象プロセスの再起動後に正しく反映されることがあります。`zanei stop && zanei start` してから、もう一度 `zanei doctor` を実行してください。`tccutil reset` 後は tccd 側の抑制により、macOS を再起動するまで権限ダイアログが再表示されないことがあります（実機で確認済み）。ソースからビルドした場合は、権限が署名 ID に紐づく点にも注意してください。ビルドし直したバイナリは再付与が必要になることがあります（[権限とコード署名](/ja/guides/permissions#権限とコード署名)）。
+## 権限を許可したのに `doctor` が `denied` のままです
 
-## `zanei start` が終了コード 3 を返しました。recorder は動いていますか？
+権限の切り替えは、記録するプロセスを起動し直すまで正しく見えないことがあります。`zanei stop && zanei start` のあと、もう一度 `zanei doctor` を実行してください。`tccutil reset` のあとは、macOS を再起動するまで権限のダイアログが出ないことがあります。ソースからビルドしたなら、権限は署名に結びつくことにも気をつけてください。ビルドし直したバイナリには、許可し直しが要ることがあります（[権限とコード署名](/ja/guides/permissions#権限とコード署名)）。
 
-動いています。バックグラウンド `start` は recorder の生存確認後、heartbeat で権限不足が報告された場合に終了コード 3 を返します。アクセシビリティにはバンドル版の `Zanei` 行が自動追加されますが、入力監視はダイアログでの付与が有効でも行がないことがあります。再起動後は recorder 由来の `zanei doctor` の結果を正とします。一覧から行を操作する場合は、`+` でインストール済みの `Zanei.app` を選択します。まだ権限不足と報告されている間は、`zanei doctor --fix` がペインを開いて正確な path をコピーします。詳細は[権限ガイド](/ja/guides/permissions#初回セットアップ)を参照してください。権限を必要とする collector が degraded の間も、デーモンは動作を継続します。初回の権限ダイアログが応答待ちの間は、`zanei doctor` がオートメーションを `not_determined` と報告することがあるため、ダイアログに応答してからもう一度実行してください。この権限不足パスでは内容記録の選択を求めません。権限の付与後に `zanei stop && zanei start` を実行すると、最初に成功した対話式 `start` が選択を求めます。
+## `zanei start` が終了コード 3 で終わりました。レコーダーは動いていますか？
+
+動いています。バックグラウンドの `start` が終了コード 3 を返すのは、レコーダーが動き出し、その生存報告が権限の不足を伝えたときだけです。権限を要する collector が不調の間も、デーモンは動き続けます。
+
+アクセシビリティにはバンドル版の `Zanei` の行が自動で入りますが、入力監視はダイアログで許可して有効になっていても行が出ないことがあります。起動し直したあとは、レコーダーが報告した `zanei doctor` の結果を信じてください。一覧から行を扱うには、`+` でインストールした `Zanei.app` を選びます。まだ権限が足りないと報告されている間は、`zanei doctor --fix` がパネルを開いて正しいパスをコピーします。詳しくは[権限ガイド](/ja/guides/permissions#初回セットアップ)を参照してください。
+
+最初の権限のダイアログが返事を待っている間は、`zanei doctor` がオートメーションを `not_determined` と報告することがあります。ダイアログに答えてから、もう一度実行してください。権限が足りないこの場合は、入力内容を記録するかをたずねません。権限を許可して `zanei stop && zanei start` を実行すると、最初に成功した対話式の `start` がたずねます。
 
 ## Zanei をアンインストールするには？
 
-bundle ID を指定した権限 reset がインストール済み app を解決できるよう、次の順で操作します。
+bundle ID を指定する権限のリセットがインストール済みのアプリを見つけられるように、次の順で進めます。
 
-1. アクセシビリティ・入力監視・画面収録の権限を解除します。**システム設定 → プライバシーとセキュリティ**で `Zanei` の行を削除するか、Zanei がまだインストールされている間に次を実行します。
+1. アクセシビリティ、入力監視、画面収録の権限を外します。**システム設定 → プライバシーとセキュリティ**で `Zanei` の行を消すか、Zanei がまだインストールされている間に次を実行します。
 
 ```bash
 tccutil reset Accessibility dev.zanei.recorder
@@ -118,7 +117,7 @@ tccutil reset ListenEvent dev.zanei.recorder
 tccutil reset ScreenCapture dev.zanei.recorder
 ```
 
-2. recorder を停止します。
+2. レコーダーを止めます。
 
 ```bash
 zanei stop
@@ -130,50 +129,52 @@ zanei stop
 brew uninstall zanei
 ```
 
-4. Homebrew は設定と記録データを残します。これらも削除する場合は次を実行します。
+4. Homebrew は設定と記録したデータを残します。これらも消すには次を実行します。
 
 ```bash
 rm -rf ~/.config/zanei ~/.local/state/zanei
 ```
 
-5. ログインキーチェーンからストアの鍵を削除します。これ以降、ストアのバックアップコピーは読めなくなります。
+5. ログインキーチェーンからストアの鍵を消します。これ以降、ストアのバックアップのコピーは読めなくなります。
 
 ```bash
 security delete-generic-password -s dev.zanei.store
 ```
 
-または、キーチェーンアクセスで「Zanei store key」を削除します。
+または、キーチェーンアクセスで「Zanei store key」を消します。
 
-アンインストール後は、bundle ID を指定する `tccutil` コマンドが `dev.zanei.recorder` を解決できません。TCC は bundle ID と署名で付与を照合するため、付与が残っていると同じ app の再インストール時にそのまま復活します。残ったアクセシビリティの判断を完全に消すには、システム設定に `Zanei` の行が残っていればそこから削除するか、bundle ID を付けずに `tccutil reset Accessibility` を実行します。後者は全アプリのアクセシビリティ判断を reset します。
+アンインストールしたあとは、bundle ID を指定する `tccutil` が `dev.zanei.recorder` を見つけられません。TCC は bundle ID と署名で許可を照らし合わせるので、許可が残っていると、同じアプリを入れ直したときにそのまま戻ります。残ったアクセシビリティの許可を消しきるには、システム設定に残っている `Zanei` の行を消すか、bundle ID なしで `tccutil reset Accessibility` を実行します。後者は、すべてのアプリのアクセシビリティの許可をリセットします。
 
-アンインストール前に `zanei stop` を忘れた場合でも、recorder は自身の実行ファイルがなくなったことを検出し、数十秒以内に自動で終了します。
+アンインストールの前に `zanei stop` を忘れても、レコーダーは自分の実行ファイルがなくなったことに気づき、数十秒のうちに自分で終わります。
 
-`brew upgrade` の後は、新しいバージョンへ切り替えるため `zanei stop && zanei start` を実行してください。旧 recorder がすでに自動終了し、`stop` が停止中と報告した場合は、代わりに `zanei start` を実行してください。
+`brew upgrade` のあとは、新しい版に切り替えるために `zanei stop && zanei start` を実行してください。古いレコーダーがすでに自分で終わっていて、`stop` が止まっていると報告したときは、`zanei start` だけを実行してください。
 
 ## アップグレード後、データはどうなりますか？
 
-Zanei 0.3.0 以降はストアを暗号化します。0.2.x 以前が書いたストアは平文の SQLite で、recorder はこのファイルを書き換えません。アップグレード後に最初に `zanei start` したとき、旧ストアを `store.sqlite.plaintext-<日時>` という名前に変えて新しい暗号化ストア `store.sqlite` の隣に残し、新しい store を schema version 7 で作成して、`zanei: kept the previous plaintext store as …` とログに出します。`zanei query`・`zanei timeline`・`zanei export`・MCP サーバーのすべての読み取りは、両方のファイルのイベントを一つの履歴として返すので、アップグレード前に記録したものがタイムラインから消えることはありません。`zanei status` は退避したファイルを `store.retired_plaintext` に表示します。
+記録したイベントは残ります。アップグレードのあと最初に起動したとき、レコーダーはストアを新しい版の形にその場で移します。イベントとデーモンの状態（一時停止、件数など）は残ります。0.4.0 より前の版から上げたときは、レコーダーが調べ直せる権限の記録だけを捨てます。
 
-退避したファイルは平文のままです。中身は退避した時点より前のイベントだけなので、その時点が保持期間（`output.retention_hours`、既定 48 時間）を外れた時点で recorder がファイルごと削除します。保持期間が長ければ長く残り、短ければ早く消えます。それまでの間も、保持期間を外れたイベントは稼働中のストアと同じタイミングでファイル内から削除されます。`zanei pause` 中であればその状態とイベント数のカウンタは新しいストアに引き継がれます。`zanei purge --all` はすぐに削除し、ファイルを自分で削除しても構いません。暗号化済みの 0.3.x store を 0.4.0 へ upgrade すると schema version 7 へ in-place migration し、event と daemon state を保持して、recorder が再取得できる permission snapshot だけを破棄します。
+この移行は前にしか進みません。移したストアや、0.7.0 以降が書いた `v: 4` の content snapshot は、それより古い版では読めません。古い版に戻すかもしれないなら、アップグレードの前にストアのバックアップを取っておき、戻すときはそのバックアップを戻してください。ストアの版の番号を手で書き換えてはいけません。
 
-store migration は forward-only です。rollback が必要になり得る場合は upgrade 前の backup を残してください。rollback 時はその backup を restore し、schema version metadata を手作業で書き換えてはいけません。
+ストアの暗号化は 0.3.0 からです。0.2.x 以前が書いた平文のストアは、レコーダーが書き換えません。アップグレードのあと最初の `zanei start` で、古いストアを `store.sqlite.plaintext-<日時>` という名前にして新しい暗号化した `store.sqlite` の隣に残し、`zanei: kept the previous plaintext store as …` とログに書きます。`zanei query`、`zanei timeline`、`zanei export`、MCP サーバの読み出しは、どれも両方のファイルのイベントを 1 つの履歴として返すので、アップグレード前の記録もタイムラインに残ります。`zanei status` は、脇に移したファイルを `store.retired_plaintext` に表示します。
 
-## `zanei start` で `Bootstrap failed: 5: Input/output error` が表示されます
+脇に移したファイルは平文のままです。中身は移した時点より前のイベントだけなので、その時点が保持期間（`output.retention_hours`、既定は 48 時間）を過ぎると、レコーダーがファイルごと消します。保持期間が長ければ長く残り、短ければ早く消えます。それまでも、保持期間を過ぎたイベントは、動いているストアと同じ時に消えていきます。`zanei pause` で止めていた状態とイベントの件数は、新しいストアに引き継ぎます。`zanei purge --all` ですぐに消せますし、ファイルを自分で消してもかまいません。
 
-`zanei start` で `error: daemon operation failed: /bin/launchctl failed while attempting to bootstrap the Zanei launch agent with exit status: 5: Bootstrap failed: 5: Input/output error` が表示された場合は、`zanei stop` を実行して完了を待ってから、改めて `zanei start` を実行してください。
+## `zanei start` で `Bootstrap failed: 5: Input/output error` が出ます
+
+`zanei start` で `error: daemon operation failed: /bin/launchctl failed while attempting to bootstrap the Zanei launch agent with exit status: 5: Bootstrap failed: 5: Input/output error` が出たら、`zanei stop` を実行して終わるのを待ち、もう一度 `zanei start` を実行してください。
 
 ## タイムラインが空です
 
-次の順で確認してください。
+次の順で確かめてください。
 
-1. `zanei status` — `running` ですか？違うなら `zanei start`。
-2. `zanei doctor` — 権限は揃っていますか？（権限不足は終了コード 3）
-3. 範囲は合っていますか？`timeline` の既定は直近 1 時間です。`--since 24h` を試してください。
-4. [フィルタ](/ja/guides/filters)が許可リストモードになっていませんか？`zanei filter show` が現在のモードを表示します。
+1. `zanei status`。`running` ですか？違えば `zanei start` を実行します。
+2. `zanei doctor`。権限はそろっていますか？（足りなければ終了コード 3 です）
+3. 範囲は合っていますか？`timeline` の既定は直近の 1 時間です。`--since 24h` を試してください。
+4. [フィルタ](/ja/guides/filters)が、指定したものだけを記録するモードになっていませんか？`zanei filter show` が今のモードを表示します。
 
 ## `status` が `store_corrupt` を返します
 
-記録を停止し、破損ファイルを別名で退避してから、新しいストアで開始します。
+記録を止め、壊れたファイルを別の名前で残してから、新しいストアで始めます。
 
 ```bash
 zanei stop
@@ -181,32 +182,32 @@ mv ~/.local/state/zanei/store.sqlite ~/.local/state/zanei/store.sqlite.corrupt
 zanei start
 ```
 
-`--store` を使っている場合は、そのパスに読み替えてください。退避したファイルは修復も削除もされず、新しい空のストアで記録を開始します。
+`--store` を使っているなら、そのパスに置き換えてください。移したファイルは直しも消しもせず、新しい空のストアで記録を始めます。
 
-`store_locked` は、ストアが暗号化されているのに、ログインキーチェーンの鍵が見つからないか、このストアを復号できない状態です。復旧手順は同じです。新しいストアは既存の鍵を使い、鍵がなければ新しい鍵を生成します。鍵を失って消えるデータは、最大でも保持期間（既定 48 時間）分です。メッセージがログインキーチェーンのロックを指している場合は、ストアを退避せず、キーチェーンをロック解除して（たとえばキーチェーンアクセスを開く）再試行してください。`zanei doctor` は `Store key:` 行に鍵の状態を表示します。
+`store_locked` は、ストアは暗号化されているのに、ログインキーチェーンの鍵がないか、その鍵でストアを開けない状態です。直し方は同じです。新しいストアは今ある鍵を使い、鍵がなければ新しい鍵を作ります。鍵を失ったときに消えるデータは、多くても保持期間（既定は 48 時間）の分です。メッセージがログインキーチェーンのロックを示しているときは、ストアを移さずに、キーチェーンのロックを解除して（たとえばキーチェーンアクセスを開いて）やり直してください。`zanei doctor` は `Store key:` の行に鍵の状態を出します。
 
-## テキスト本文が捕捉されません
+## 入力の本文が記録されません
 
-テキスト本文が記録されるのは、opt-in が有効な間だけです。`zanei status` を確認し、`TEXT CONTENT` が off なら、明示的に有効化して記録を再起動します。
+入力の本文を記録するのは、その設定が有効な間だけです。`zanei status` を見て、`TEXT CONTENT` が off なら、有効にして記録を起動し直します。
 
 ```bash
 zanei config set capture.text_content true
 zanei stop && zanei start
 ```
 
-0.3.0 では、upgrade 済みの config でも Safari・Firefox・Brave・Edge・Vivaldi・Arc は既定の text-content scope 外です。これらの本文 field は null のままですが、event と内容以外の事実は残ります。既定値を変える前に `zanei filter show` を確認してください。
+Safari、Firefox、Brave、Edge、Vivaldi、Arc は、既定で入力内容の範囲の外です。これらの本文のフィールドは null のままですが、イベントと内容以外の事実は残ります。既定を変える前に、`zanei filter show` で今の範囲を確かめてください。
 
-Chrome の本文 field が null のままで content capture が有効な場合は、`zanei doctor` を実行して `COLLECTOR HEALTH` を確認します。現在の `chrome` reason は collector で進行中の問題を示しますが、`COLLECTOR FAILURES` だけなら累積履歴です。永続 daemon log と回復条件は[recorder の不調を診断する](/ja/guides/recording#recorder-の不調を診断する)を参照してください。
+内容の記録が有効なのに Chrome の本文が null のままなら、`zanei doctor` を実行して `COLLECTOR HEALTH` を見ます。今の `chrome` の理由が出ていれば、collector で今起きている問題です。`COLLECTOR FAILURES` だけなら、これまでの累計です。デーモンのログと回復の条件は、[レコーダーの不調を調べる](/ja/guides/recording#recorder-の不調を診断する)を参照してください。
 
-有効なのに本文が取れない場合は、プライバシーに配慮した診断を有効にして、短時間のフォアグラウンドセッションを実行します。
+有効なのに本文が取れないときは、本文を含まない診断を有効にして、短い時間だけ手前で動かします。
 
 ```bash
 zanei stop
 ZANEI_TRACE=1 zanei start --foreground 2> ~/zanei-trace.log
 ```
 
-数十秒入力してから Ctrl-C を押し、`~/zanei-trace.log` を確認してください。trace にテキスト本文は含まれず、フィールド種別、値の長さ、捕捉判断などの診断メタデータだけが記録されます。
+数十秒入力してから Ctrl-C を押し、`~/zanei-trace.log` を見てください。この記録に入力の本文は入らず、欄の種類、値の長さ、記録したかどうかの判断などの診断の情報だけが入ります。
 
-## その他の質問
+## ほかに質問があるときは
 
-Issue を開いてください。インターフェースを確定させている今の段階では、バグ報告も設計議論も歓迎です。
+Issue を開いてください。使い方の形を固めている今は、不具合の報告も、作りについての議論も歓迎です。

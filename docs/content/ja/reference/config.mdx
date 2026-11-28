@@ -1,56 +1,54 @@
 ---
 title: 設定
-description: config.toml のスキーマ — 捕捉ソース・フィルタ・出力・保持期間。
+description: config.toml の項目。記録の種類、フィルタ、出力、保持期間。
 ---
 
-設定は単一の TOML ファイルにまとまっています。
+設定は 1 つの TOML ファイルにまとまっています。
 
 ```
 ~/.config/zanei/config.toml
 ```
 
-グローバルフラグ `--config <path>` で呼び出しごとに上書きできます。ヘルパーコマンドは次のとおりです。
+グローバルの `--config <path>` で、コマンドごとに別のファイルを使えます。設定を扱うコマンドは次のとおりです。
 
 ```bash
-zanei config init   # 設定パスに全項目のコメント付きテンプレートを生成
-zanei config path   # 設定ファイルのパスを表示
-zanei config show   # 有効設定（既定値マージ後）を表示
+zanei config init   # 設定のパスに、すべての項目にコメントを付けたひな形を作る
+zanei config path   # 設定ファイルのパスを表示する
+zanei config show   # 既定値を補った、今効いている設定を表示する
 zanei config edit   # $EDITOR で開く
 zanei config set capture.text_content true
 zanei config set capture.content_snapshot true
 ```
 
-`zanei config init` は不足している親ディレクトリを作成し、以下の完全なテンプレートを
-書き込みます。既存ファイルは上書きせず、生成先が存在する場合はそのパスを表示して終了コード
-1 で終了します。既定以外の場所を初期化するにはグローバル `--config <path>` を使います。
+`zanei config init` は、足りない親のディレクトリを作り、下のひな形をすべて書き込みます。すでにファイルがあれば上書きせず、そのパスを表示して終了コード 1 で終わります。既定以外の場所に作るには、グローバルの `--config <path>` を使います。
 
-`capture.text_content`、`capture.content_snapshot`、`output.batch_interval_s`、`output.retention_hours` には
-[`zanei config set`](/ja/reference/cli#config)を使います。filter リストには
-[`zanei filter`](/ja/reference/cli#filter)、その他の配列には `config edit` を使います。
+`capture.text_content`、`capture.content_snapshot`、`output.batch_interval_s`、`output.retention_hours` は
+[`zanei config set`](/ja/reference/cli#config) で変えます。フィルタのリストは
+[`zanei filter`](/ja/reference/cli#filter)、そのほかの配列は `config edit` で変えます。
 
-## 全体例（既定値）
+## 全体の例（既定値）
 
 ```toml config.toml
 [capture]
 sources = ["app", "window", "ui", "input", "browser", "audio_input"]
-text_content = false            # 内容の捕捉は明示的な opt-in
-content_snapshot = false        # 前面ウィンドウに表示されたテキストを記録するか
+text_content = false            # 入力内容の記録。有効にしたときだけ記録する
+content_snapshot = false        # 前面のウィンドウに表示されたテキストを記録するか
 
-[filter]                        # capture-time フィルタ = プライバシー境界（ストア書込前に適用）
-exclude_apps = ["1Password", "Keychain Access"]   # 不許可リスト（bundle_id 推奨）。既定除外を同梱
-include_only_apps = []          # 非空で許可リストモードに切替
-exclude_websites = []           # browser URL event/本文。URL host のドット境界サフィックス一致
-include_only_websites = []      # browser URL event/本文の許可リスト
-redactors = ["credit_card", "token"]              # 限定的なパターンベースのスクラブ。email は opt-in
+[filter]                        # 記録するときのフィルタ。ストアに書く前に効く
+exclude_apps = ["1Password", "Keychain Access"]   # 除外するアプリ（bundle ID がおすすめ）。組み込みの除外もある
+include_only_apps = []          # 空でなければ、このアプリだけを記録する
+exclude_websites = []           # ブラウザの URL のイベントと本文。ホストの末尾がドットの区切りで一致すれば除外
+include_only_websites = []      # ブラウザの URL のイベントと本文で、記録するホスト
+redactors = ["credit_card", "token"]              # 決まった形の値を置き換える。email は自分で足す
 
-[filter.text_content]           # 入力・clipboard 本文だけ。event と内容以外の事実は残る
+[filter.text_content]           # 入力とクリップボードの本文だけ。イベントと内容以外の事実は残る
 exclude_apps = ["com.apple.Safari", "org.mozilla.firefox", "com.brave.Browser",
                 "com.microsoft.edgemac", "com.vivaldi.Vivaldi", "company.thebrowser.Browser"]
 include_only_apps = []
 exclude_websites = []
 include_only_websites = []
 
-[filter.content_snapshot]       # content.snapshot event だけ
+[filter.content_snapshot]       # content.snapshot のイベントだけ
 exclude_apps = ["com.apple.Safari", "org.mozilla.firefox", "com.brave.Browser",
                 "com.microsoft.edgemac", "com.vivaldi.Vivaldi", "company.thebrowser.Browser"]
 include_only_apps = []
@@ -59,113 +57,100 @@ include_only_websites = []
 
 [output]
 batch_interval_s = 5
-retention_hours = 48            # 既定で短期保持
+retention_hours = 48            # 既定では 48 時間で消える
 
 [meeting]                       # 文字起こしを持ちかけてよい通話（sources に "transcript" が要る）
 call_apps = ["us.zoom.xos", "com.microsoft.teams2", "com.tinyspeck.slackmacgap", "Cisco-Systems.Spark"]
 call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]
-# locale = "ja-JP"              # 省略時は macOS の優先言語のうち対応する最初のもの
+# locale = "ja-JP"              # 省くと、macOS の優先する言語のうち対応している最初のもの
 ```
 
-egress に相当する設定はありません。外部送信という機能自体が存在しないためです。
+外へ送る設定はありません。外へ送る機能がないからです。
 
-## バリデーション
+## 値の確かめ
 
-省略した設定に既定値を補完した後にバリデーションを実行します。受理するのは以下の 21 キーと任意の [`[filter.capture_policy]`](#filtercapture_policy) テーブル（それぞれ定義された section 内）だけで、それ以外のキーがあるとファイル全体を不正とします。`config init` は `meeting.locale` 以外をすべて出力し、`[filter.capture_policy]` は書き出しません。ルールに違反するファイルは受理されず、`config show` や `config edit` を含む設定を読み込むすべてのコマンドが exit code 1 で終了します。`config set` や `filter` に渡した不正値は使用法エラー（code 2）で、何も保存されません。`config set` が受け付けるのはスカラーキー（`capture.text_content`・`capture.content_snapshot`・`output.batch_interval_s`・`output.retention_hours`）のみで、配列キーは `filter` か手編集で変更します。
+省いた項目に既定値を補ってから、値を確かめます。使えるのは下の表の 21 個のキーと、任意の [`[filter.capture_policy]`](#filtercapture_policy) テーブルだけで、それぞれ決まったセクションに書きます。ほかのキーが 1 つでもあると、ファイル全体を受け付けません。`config init` は `meeting.locale` 以外をすべて書き、`[filter.capture_policy]` は書きません。
 
-| キー | 受理する値 |
+規則に合わないファイルは受け付けず、設定を読むコマンドはどれも（`config show` と `config edit` を含む）終了コード 1 で終わります。`config set` や `filter` に正しくない値を渡すと、使い方の誤り（終了コード 2）になり、何も保存しません。`config set` で変えられるのは 1 つの値のキー（`capture.text_content`、`capture.content_snapshot`、`output.batch_interval_s`、`output.retention_hours`）だけです。配列のキーは `filter` か手で編集して変えます。
+
+| キー | 受け付ける値 |
 | --- | --- |
-| `capture.sources` | `app`・`window`・`ui`・`input`・`browser`・`audio_input`・`transcript` のうち 0 個以上。重複不可 |
-| `capture.text_content` | TOML boolean。`config set` では `true` / `false` と完全一致する値のみ |
-| `capture.content_snapshot` | TOML boolean。`config set` では `true` / `false` と完全一致する値のみ。有効化時は現在の scope を表示して `[y/N]` を確認（[CLI リファレンス](/ja/reference/cli#config)参照） |
-| `filter.exclude_apps`・`filter.include_only_apps` | 文字列。各 entry は非空・前後 whitespace なし・リスト内で大文字小文字を無視して一意。既存値（大文字小文字違いを含む）の `filter ... add` は no-op（code 0） |
-| `filter.exclude_websites`・`filter.include_only_websites` | ドメイン名。非空・whitespace・一意性のルールは上と同じ。末尾の `.` は 1 個まで。それを除いて全体 253 bytes 以下、dot 区切りの各 label は 1〜63 bytes の ASCII 英数字と `-` で、先頭と末尾は英数字。同梱の public suffix snapshot に含まれる値（`com` など）は受理するが、`filter ... add` は `--quiet` 未指定なら warning を表示 |
-| `filter.text_content.exclude_apps`・`filter.text_content.include_only_apps`・`filter.content_snapshot.exclude_apps`・`filter.content_snapshot.include_only_apps` | 同じ app list rule。両方の `exclude_apps` は全体例に示した Safari・Firefox・Brave・Edge・Vivaldi・Arc の bundle ID が既定値。他の app list は `[]` |
-| `filter.text_content.exclude_websites`・`filter.text_content.include_only_websites`・`filter.content_snapshot.exclude_websites`・`filter.content_snapshot.include_only_websites` | 同じ domain list rule。4 list とも既定値は `[]` |
-| `filter.redactors` | `email`・`credit_card`・`token` のうち 0 個以上。重複不可。`email` は選択可能だが既定では無効 |
-| `output.batch_interval_s`・`output.retention_hours` | 0 より大きい符号なし整数（`u64`） |
-| `meeting.call_apps` | bundle identifier。ASCII 英数字と `-` からなる区切りを `.` で 2 つ以上つないだもの。表示名は受理しない。非空・前後 whitespace なし・大文字小文字を無視して一意 |
-| `meeting.call_sites` | `filter.exclude_websites` と同じ domain list rule |
-| `meeting.locale` | 任意。`ja-JP` や `en-US` のような locale。2〜3 文字の言語 subtag に、`-` 区切りの 2〜8 文字の英数字 subtag が続く |
-| `[filter.capture_policy]` | 任意。既定では存在しません。テーブルを書いた場合は `browser` と `ide`、およびその中の全キーが必須で、`allowed_apps` だけが任意です。[`[filter.capture_policy]`](#filtercapture_policy) を参照 |
+| `capture.sources` | `app`、`window`、`ui`、`input`、`browser`、`audio_input`、`transcript` のうち 0 個以上。重ねて書けない |
+| `capture.text_content` | TOML の真偽値。`config set` では `true` か `false` そのものだけ |
+| `capture.content_snapshot` | TOML の真偽値。`config set` では `true` か `false` そのものだけ。有効にするときは今の範囲を表示して `[y/N]` で確認する（[CLI リファレンス](/ja/reference/cli#config)） |
+| `filter.exclude_apps`、`filter.include_only_apps` | 文字列。空でなく、前後に空白がなく、大文字と小文字を区別せずにリストの中で重ならないこと。すでにある値（大文字と小文字だけが違うものを含む）を `filter ... add` しても何も変わらない（終了コード 0） |
+| `filter.exclude_websites`、`filter.include_only_websites` | ドメイン名。空・空白・重なりの規則は上と同じ。末尾の `.` は 1 個まで。それを除いて全体で 253 バイト以下。ドットで区切った各部分は 1〜63 バイトの ASCII の英数字と `-` で、最初と最後は英数字。同梱した public suffix の一覧にある値（`com` など）も受け付けるが、`filter ... add` は `--quiet` がなければ警告を出す |
+| `filter.text_content.exclude_apps`、`filter.text_content.include_only_apps`、`filter.content_snapshot.exclude_apps`、`filter.content_snapshot.include_only_apps` | アプリのリストと同じ規則。2 つの `exclude_apps` の既定値は、全体の例にある Safari、Firefox、Brave、Edge、Vivaldi、Arc の bundle ID。ほかは `[]` |
+| `filter.text_content.exclude_websites`、`filter.text_content.include_only_websites`、`filter.content_snapshot.exclude_websites`、`filter.content_snapshot.include_only_websites` | ドメインのリストと同じ規則。4 つとも既定値は `[]` |
+| `filter.redactors` | `email`、`credit_card`、`token` のうち 0 個以上。重ねて書けない。`email` は選べるが既定では入らない |
+| `output.batch_interval_s`、`output.retention_hours` | 0 より大きい整数（`u64`） |
+| `meeting.call_apps` | bundle ID。ASCII の英数字と `-` からなる部分を `.` で 2 つ以上つないだもの。表示名は受け付けない。空でなく、前後に空白がなく、大文字と小文字を区別せずに重ならないこと |
+| `meeting.call_sites` | `filter.exclude_websites` と同じドメインのリストの規則 |
+| `meeting.locale` | 任意。`ja-JP` や `en-US` のような言語の指定。2〜3 文字の言語の部分に、`-` で区切った 2〜8 文字の英数字の部分が続く |
+| `[filter.capture_policy]` | 任意。既定ではない。書くときは `browser` と `ide` と、その中のキーがすべて必要で、`allowed_apps` だけは省ける。[`[filter.capture_policy]`](#filtercapture_policy) を参照 |
+
 ## `[capture]`
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | 捕捉するイベントファミリー。`browser` がない場合、browserのAutomationは、対象のcontent snapshot、または `text_content` と `ui` / `input` を有効にした場合に必要です。`window` 単独では不要です（[権限](/ja/guides/permissions)参照）。`audio_input` はどのアプリが音声入力を使い始め、やめたか（`audio_input.start` / `audio_input.stop`、macOS 14 以降）を記録します。音は記録せず、権限も要りません。`transcript` は `transcript.*` に対応し、既定には入りません。入れると通話の文字起こしがオンになり、そのうえで通話ごとに利用者に確認します |
-| `text_content` | `false` | 入力・フィールド内容（`ui.value`・`input.key`・クリップボードの中身）の捕捉。既定オフ。[プライバシーモデル](/ja/guides/privacy)参照 |
-| `content_snapshot` | `false` | 前面ウィンドウに表示されたテキストを `content.snapshot` として捕捉。Accessibility から読み、画面収録が許可されていれば文字認識（OCR）のフォールバックも使う（[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)参照）。`sources` と `text_content` から独立しており、`window` が `sources` に無くてもこの opt-in は Accessibility を必要とし snapshot を記録可能。再起動が必要 |
+| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | 記録するイベントの種類。`browser` がなくても、対象の content snapshot を記録するとき、または `text_content` と `ui` か `input` を有効にしたときは、ブラウザのオートメーションの権限が要る。`window` だけなら要らない（[権限](/ja/guides/permissions)）。`audio_input` は、どのアプリが音声入力を使い始め、やめたか（`audio_input.start` / `audio_input.stop`、macOS 14 以降）を記録する。音は記録せず、権限も要らない。`transcript` は `transcript.*` を記録する。既定には入らない。入れると通話の文字起こしがオンになり、通話ごとに利用者に確認する |
+| `text_content` | `false` | 入力した内容（`ui.value`、`input.key`、クリップボードの中身）を記録するか。[プライバシーモデル](/ja/guides/privacy)を参照 |
+| `content_snapshot` | `false` | 前面のウィンドウに表示されたテキストを `content.snapshot` として記録するか。アクセシビリティから読み、画面収録が許可されていれば文字認識（OCR）でも読む（[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)）。`sources` とも `text_content` とも別に決まる。`sources` に `window` がなくても、有効にすればアクセシビリティの権限が要り、snapshot を記録する。変えたら再起動が必要 |
 
 ## `[filter]`
 
-capture-time フィルタはストア書込**前に**適用されます。scope は 3 つです：全 event の `[filter]`、入力・clipboard 本文の `[filter.text_content]`、snapshot event の `[filter.content_snapshot]`。app / website の各軸では、`include_only_*` が非空なら only mode、空なら exclude mode です。`exclude_*` はどちらの mode でも常に優先します。
+フィルタは、ストアに書く**前に**効きます。範囲は 3 つです。すべてのイベントに効く `[filter]`、入力とクリップボードの本文に効く `[filter.text_content]`、snapshot に効く `[filter.content_snapshot]` です。アプリとサイトそれぞれで、`include_only_*` が空でなければ指定したものだけを記録し、空ならそれ以外を記録します。`exclude_*` はどちらのときも先に効きます。
 
-評価順は組み込み除外、`[filter]` の app と website、`[filter.text_content]`、`[filter.content_snapshot]` です。text-content scope 外では event と事実を残して本文 field を null にし、その window だけ `capture.text_content = false` と同じ形にします。snapshot scope 外では `content.snapshot` 自体を生成しません。サイトルールはChromeとSafariに適用します。詳細は[フィルタガイド](/ja/guides/filters)を参照し、list は [`zanei filter`](/ja/reference/cli#filter) で管理してください。
+判定の順は、組み込みの除外、`[filter]` のアプリとサイト、`[filter.text_content]`、`[filter.content_snapshot]` です。`[filter.text_content]` の範囲の外では、イベントと事実は残し、本文のフィールドを null にします。そのウィンドウだけ `capture.text_content = false` にしたのと同じです。`[filter.content_snapshot]` の範囲の外では、`content.snapshot` を作りません。サイトの規則は Chrome と Safari に効きます。詳しくは[フィルタガイド](/ja/guides/filters)を参照してください。リストは [`zanei filter`](/ja/reference/cli#filter) で管理します。
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `exclude_apps` | 既定除外を同梱 | アプリの不許可リスト（`bundle_id` 推奨。表示名も可） |
-| `include_only_apps` | `[]` | 許可リスト。非空で許可リストモードに切替 |
-| `exclude_websites` | `[]` | browser URL イベントと本文に対する URL host の不許可リスト。Public Suffix List 非対応のドット境界サフィックス一致：`example.com` は `api.example.com` に一致し、`evil-example.com` には一致しません。`com` を指定するとすべての `.com` ホストが除外されます |
-| `include_only_websites` | `[]` | browser URL イベントと本文に対する URL host の許可リスト |
-| `redactors` | `["credit_card", "token"]` | 捕捉値に適用するパターンベースの redaction ルール。`email` は opt-in ルールとして引き続き選択可能 |
+| `exclude_apps` | 組み込みの除外を含む | 除外するアプリ（`bundle_id` がおすすめ。表示名も使える） |
+| `include_only_apps` | `[]` | 空でなければ、このアプリだけを記録する |
+| `exclude_websites` | `[]` | ブラウザの URL のイベントと本文で、除外する URL のホスト。ホストの末尾がドットの区切りで一致すれば除外する。Public Suffix List は見ない。`example.com` は `api.example.com` に一致し、`evil-example.com` には一致しない。`com` と書けば `.com` のホストがすべて除外される |
+| `include_only_websites` | `[]` | ブラウザの URL のイベントと本文で、記録する URL のホスト |
+| `redactors` | `["credit_card", "token"]` | 記録する値の中で、決まった形に合う部分を置き換える規則。`email` も選べる |
 
-nested scope も同じ 4 list 名を使います。既定値と挙動は上記のとおりです。デーモンは 3 scope すべてを約 2 秒間隔で監視しており、フィルタの変更はデーモン再起動なしで数秒以内に反映されます。
-
-:::warning[0.3.0 の挙動変更]
-新しい既定の `[filter.text_content].exclude_apps` は、既存の 0.2.x 設定ですでに `capture.text_content = true` でも適用されます。Safari・Firefox・Brave・Edge・Vivaldi・Arc の本文は既定で null になり、event と内容以外の事実は残ります。
-:::
+`[filter.text_content]` と `[filter.content_snapshot]` も同じ 4 つのリストの名前を使います。既定値と動きは上のとおりです。デーモンは 3 つの範囲を約 2 秒ごとに見ているので、フィルタを変えると数秒で効きます。再起動は要りません。
 
 ## `[filter.capture_policy]`
 
-recorder を組み込むアプリケーション向けの任意テーブルです。書き込むのはそのアプリケーションか
-手編集で、`config init` は生成せず、`config set` と `filter` も触れません。このテーブルが無い設定は
-上記のとおりに動作し、追加しても上記のキーの意味は変わりません。
+レコーダーを組み込むアプリケーションのための、任意のテーブルです。書くのはそのアプリケーションか、手で編集する人です。`config init` は作らず、`config set` と `filter` も触りません。このテーブルがなければ、ここまでのとおりに動きます。書いても、ここまでのキーの意味は変わりません。
 
-**記録対象アプリの選び方は全員共通です。** どのアプリケーションを記録するかは
-`filter.exclude_apps` と `filter.include_only_apps`、つまり
-[`zanei filter exclude-app`](/ja/reference/cli#filter) と `zanei filter only-app` が管理する list が
-決めます。`capture_policy` が足すのは、その list では表現できない browser の URL ルールと IDE の
-ファイルルールだけです。
+どのアプリを記録するかの選び方は、誰でも同じです。決めるのは `filter.exclude_apps` と `filter.include_only_apps`、つまり [`zanei filter exclude-app`](/ja/reference/cli#filter) と `zanei filter only-app` で管理するリストです。`capture_policy` が足すのは、そのリストで書けないブラウザの URL の規則と、IDE のファイルの規則だけです。
 
-`allowed_apps` は任意で、独自の許可リストを固定したい policy のためにあります。省略すればアプリ選択の
-ゲートは上記 2 つの `filter` list だけになり、指定すればそれらの後に追加で適用される許可リストになります
-（したがって `allowed_apps = []` は何も記録しません）。
+`allowed_apps` は任意で、独自の許可リストを固定したいときに使います。省けば、アプリを選ぶのは上の 2 つの `filter` のリストだけです。書けば、それらの後でさらに効く許可リストになります。そのため `allowed_apps = []` では何も記録しません。
 
-`[filter]` の app list を通過した event の評価順は次のとおりです。
+`[filter]` のアプリのリストを通ったイベントは、次の順で判定します。
 
-1. 組み込み除外（パスワードマネージャ・資格情報ストア）が拒否します。どの設定でも解除できません。
-2. `allowed_apps` がある場合、アプリの表示名が含まれていなければ拒否します（前後の whitespace を除いた
-   大文字小文字を無視した一致）。
-3. `Google Chrome` と `Safari` は `browser` だけが決めます。
-4. `Cursor`・`Visual Studio Code`・`Code` は `ide` が決めます。
+1. 組み込みの除外（パスワードマネージャと資格情報の保管アプリ）は拒否します。どの設定でも外せません。
+2. `allowed_apps` があれば、アプリの表示名がそこになければ拒否します（前後の空白を除き、大文字と小文字を区別せずに比べる）。
+3. `Google Chrome` と `Safari` は、`browser` だけで決めます。
+4. `Cursor`、`Visual Studio Code`、`Code` は、`ide` で決めます。
 5. それ以外のアプリは許可します。
 
-`browser` が URL を許可した後も、`[filter]` と `[filter.text_content]` / `[filter.content_snapshot]` の
-website ルールは Chrome と Safari に適用されます。`[filter]` の他のキーと同様、変更は daemon の設定監視が
-数秒以内に反映するため再起動は不要です。
+`browser` が URL を許可したあとも、`[filter]`、`[filter.text_content]`、`[filter.content_snapshot]` のサイトの規則は Chrome と Safari に効きます。`[filter]` のほかのキーと同じく、変えるとデーモンが数秒で読み直すので、再起動は要りません。
 
 | キー | 必須 | 説明 |
 | --- | --- | --- |
-| `allowed_apps` | 任意 | アプリの表示名。省略するとアプリ選択は `filter.exclude_apps` / `filter.include_only_apps` に委ねられ、`[]` はすべてのアプリを拒否します。各 entry は非空・前後 whitespace なし・大文字小文字を無視して一意 |
-| `browser.mode` | 必須 | `off` は Chrome と Safari をそのまま拒否、`all_sites` は解決できた URL をすべて許可、`rules` は下の list を参照 |
-| `browser.default_policy` | 必須 | `mode = "rules"` でどのルールにも一致しなかった URL に対する `allow` / `block` |
-| `browser.on_url_unavailable` | 必須 | host を持つ `http` / `https` URL を window に結び付けられなかったときの `allow` / `block` |
-| `browser.block_auth` | 必須 | host の先頭ラベル・path・fragment のいずれかに、代表的な sign-in・sign-up・OAuth・パスワードリセットの segment を持つ URL を拒否します。判定前に末尾の拡張子を 1 つ取り除くため、`/login.html` は `/login` として扱います。URL パターンであって認証画面の検出ではないため、`/docs/oauth` やアンカー `#login` も一致し、`/login-guide` は一致しません |
-| `browser.block_payments` | 必須 | 同じ 3 か所を同じ規則で見て、`checkout`・`payment`・`payments`・`billing`・`subscription`・`subscriptions` を持つ URL を拒否します。`checkout.vendor.example` は拒否し、`/checkout-history` は拒否しません |
-| `browser.allow_list`・`browser.block_list` | 必須 | `{ host, path_prefix, match_subdomains }` の配列。`block_list` は `allow_list` にも `mode = "all_sites"` にも優先します。`host` は `URL.hostname` が返す正規形（小文字の ASCII / IDNA。`例え.テスト` ではなく `xn--r8jz45g.xn--zckzah`、port なし、末尾ドットなし、IPv6 は角括弧）でなければなりません。`path_prefix` は前後 whitespace なしの、大文字小文字を区別するリテラル前方一致 |
-| `ide.block_env_files` | 必須 | `Cursor`・`Visual Studio Code`・`Code` で、window title が `.env` ファイルを指すときに捕捉を拒否します。`.env.example` などは拒否しません |
-| `ide.on_file_name_unavailable` | 必須 | window title からファイル名を読めなかったときの `allow` / `block` |
+| `allowed_apps` | 任意 | アプリの表示名。省くと、アプリを選ぶのは `filter.exclude_apps` / `filter.include_only_apps` だけになる。`[]` はすべてのアプリを拒否する。空でなく、前後に空白がなく、大文字と小文字を区別せずに重ならないこと |
+| `browser.mode` | 必須 | `off` は Chrome と Safari をそのまま拒否する。`all_sites` は URL が分かればすべて許可する。`rules` は下のリストで決める |
+| `browser.default_policy` | 必須 | `mode = "rules"` で、どの規則にも合わなかった URL を `allow` するか `block` するか |
+| `browser.on_url_unavailable` | 必須 | ホストのある `http` / `https` の URL をウィンドウに結びつけられなかったとき、`allow` するか `block` するか |
+| `browser.block_auth` | 必須 | ホストの最初の部分、パス、フラグメント（`#` の後）のどれかに、よくあるサインイン、サインアップ、OAuth、パスワードの再設定の語がある URL を拒否する。判定の前に末尾の拡張子を 1 つ外すので、`/login.html` は `/login` として扱う。認証の画面を見分けるのではなく URL の形で決めるので、`/docs/oauth` やアンカーの `#login` も合い、`/login-guide` は合わない |
+| `browser.block_payments` | 必須 | 同じ 3 か所を同じ規則で見て、`checkout`、`payment`、`payments`、`billing`、`subscription`、`subscriptions` がある URL を拒否する。`checkout.vendor.example` は拒否し、`/checkout-history` は拒否しない |
+| `browser.allow_list`、`browser.block_list` | 必須 | `{ host, path_prefix, match_subdomains }` の配列。`block_list` は `allow_list` にも `mode = "all_sites"` にも優先する。`host` は `URL.hostname` が返す形そのもので書く。小文字の ASCII / IDNA（`例え.テスト` でなく `xn--r8jz45g.xn--zckzah`）、ポートなし、末尾のドットなし、IPv6 は角かっこ付き。`path_prefix` は、前後に空白がない、大文字と小文字を区別する前方一致の文字列 |
+| `ide.block_env_files` | 必須 | `Cursor`、`Visual Studio Code`、`Code` で、ウィンドウのタイトルが `.env` ファイルを指すとき記録を拒否する。`.env.example` などは拒否しない |
+| `ide.on_file_name_unavailable` | 必須 | ウィンドウのタイトルからファイル名を読めなかったとき、`allow` するか `block` するか |
 
-利用者が特定アプリを除外でき、browser は 2 サイトに限定し、IDE の `.env` は決して捕捉しない組み込み
-アプリケーションが書く例です。
+利用者がアプリを除外でき、ブラウザは 2 つのサイトだけにし、IDE の `.env` は記録しない、という組み込みのアプリケーションが書く例です。
 
 ```toml config.toml
 [filter]
 exclude_apps = ["1Password", "Keychain Access", "com.tinyspeck.slackmacgap"]
 include_only_apps = []
 
-[filter.capture_policy]                 # allowed_apps なし: 上の exclude_apps がアプリのゲート
+[filter.capture_policy]                 # allowed_apps なし。上の exclude_apps でアプリを選ぶ
 
 [filter.capture_policy.browser]
 mode = "rules"
@@ -184,14 +169,14 @@ block_env_files = true
 on_file_name_unavailable = "block"
 ```
 
-同じ policy を only mode にした場合（利用者が記録する 2 アプリを選んだ状態）です。
+同じ規則で、利用者が記録する 2 つのアプリを選んだ場合です。
 
 ```toml config.toml
 [filter]
 include_only_apps = ["com.apple.Notes", "com.google.Chrome"]
 ```
 
-`filter` の list ではなく独自の許可リストを持たせる場合は次の形です。
+`filter` のリストを使わず、独自の許可リストを持たせる場合です。
 
 ```toml config.toml
 [filter.capture_policy]
@@ -202,34 +187,32 @@ allowed_apps = ["Notes", "Google Chrome"]
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `batch_interval_s` | `5` | coalesce 済みイベントと SQLite batch のフラッシュ間隔 |
-| `retention_hours` | `48` | これより古いイベントは起動時と定期実行で purge され、読み取り結果からも除外 |
+| `batch_interval_s` | `5` | まとめたイベントを SQLite に書き出す間隔（秒） |
+| `retention_hours` | `48` | これより古いイベントは、起動時と定期的に削除し、読み出しの結果にも含めない（時間） |
 
-`zanei record` は記録したイベントを NDJSON で出力します。daemon は単一のローカル SQLite
-ストアへ書き込みます。出力動作とストアバックエンドは設定できません。
+`zanei record` は、記録したイベントを NDJSON で出します。デーモンは 1 つのローカルの SQLite のストアに書きます。どちらも設定では変えられません。
 
 ## `[meeting]`
 
-通話の文字起こしは `capture.sources` に `transcript` があるときだけオンです。この一覧で、recorder が文字起こしを持ちかける通話が決まります。`call_apps` の通話アプリ、または `call_sites` の host を開いた Chrome か Safari が、マイクを使ったときです。一覧から外すと、その通話は持ちかけません。`[filter]` の除外が先に当たるので、除外したアプリやサイトは持ちかけません。
+通話の文字起こしは、`capture.sources` に `transcript` があるときだけオンです。この一覧で、レコーダーが文字起こしを持ちかける通話が決まります。`call_apps` の通話アプリか、`call_sites` のホストを開いた Chrome か Safari が、マイクを使ったときです。一覧から外せば、その通話は持ちかけません。`[filter]` の除外が先に効くので、除外したアプリやサイトの通話も持ちかけません。
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `call_apps` | 全体例の Zoom・Microsoft Teams・Slack・Webex の bundle ID | 通話アプリ（bundle identifier） |
-| `call_sites` | `["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]` | Chrome と Safari の会議サイトの host。website フィルターと同じ dot 境界の一致で、サブドメインも含む |
-| `locale` | なし | 文字起こしの言語。省略時は macOS の優先言語のうち文字起こしが対応する最初のもの |
+| `call_apps` | 全体の例にある Zoom、Microsoft Teams、Slack、Webex の bundle ID | 通話アプリの bundle ID |
+| `call_sites` | `["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]` | Chrome と Safari の会議サイトのホスト。サイトのフィルタと同じく末尾がドットの区切りで一致すればよく、サブドメインも含む |
+| `locale` | なし | 文字起こしの言語。省くと、macOS の優先する言語のうち文字起こしが対応している最初のもの |
 
-## 変更の反映
+## 変更が効くとき
 
-- `[filter]`・`[filter.text_content]`・`[filter.content_snapshot]`・`[meeting]` の変更はデーモンの設定監視（約 2 秒間隔）で検知され、再起動なしで数秒以内に反映されます。
-- `output.retention_hours` は daemon 再起動なしで反映され、新しい保持期間の外にある
-  event を即時 purge します。それ以外（`capture.sources`・`capture.content_snapshot`・`output.batch_interval_s` 等）は
-  `zanei stop && zanei start` でのデーモン再起動後に反映されます。
+- `[filter]`、`[filter.text_content]`、`[filter.content_snapshot]`、`[meeting]` は、デーモンが約 2 秒ごとに設定を見て読み直すので、数秒で効きます。再起動は要りません。
+- `output.retention_hours` も再起動なしで効き、新しい保持期間より古いイベントをすぐに削除します。
+- それ以外（`capture.sources`、`capture.content_snapshot`、`output.batch_interval_s` など）は、`zanei stop && zanei start` でデーモンを起動し直すと効きます。
 
-## 関連パス
+## 関連するパス
 
-| パス | 用途 | 上書き |
+| パス | 用途 | 変える方法 |
 | --- | --- | --- |
 | `~/.config/zanei/config.toml` | 設定 | `--config <path>` |
-| `~/.local/state/zanei/store.sqlite` | イベントストア | `--store <path>` |
+| `~/.local/state/zanei/store.sqlite` | イベントのストア | `--store <path>` |
 
-イベントストアは暗号化されています。鍵は recorder の初回起動時に生成され、ログインキーチェーンに保存されます。暗号化に関する設定キーはありません。`ZANEI_STORE_KEY_FILE=<path>` を設定すると、すべての Zanei プロセスが代わりにそのファイルから鍵を読みます。これはソースからのビルド向けの開発用上書きで、[CLI リファレンス](/ja/reference/cli#環境変数)に説明があります。
+イベントのストアは暗号化されています。鍵はレコーダーの最初の起動で作られ、ログインキーチェーンに保存されます。暗号化についての設定のキーはありません。`ZANEI_STORE_KEY_FILE=<path>` を設定すると、Zanei のすべてのプロセスがそのファイルから鍵を読みます。ソースからビルドするときのための設定で、[CLI リファレンス](/ja/reference/cli#環境変数)で説明しています。

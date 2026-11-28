@@ -39,11 +39,11 @@ One event per line (NDJSON) in raw outputs (`query --format jsonl`, `record`, `e
 | `element` | UI element role/title/value (when applicable; `value` is limited to allowlisted known-safe non-text controls, unknown elements have `value: null`, and secure fields never appear) |
 | `data` | Type-specific payload, e.g. `url` / `tab_title` / `mode` for `browser.navigate` |
 | `truncated` | `true` when normalize removed at least one oversized text, URL, or title field |
-| `redaction` | Which transformations were applied: configured privacy rules (`email` / `credit_card` / `token`) and the always-on `size_limit` safety rule. Secure fields leave no trace — they are excluded before capture |
+| `redaction` | Which transformations were applied: configured privacy rules (`email` / `credit_card` / `token`) and the always-on `size_limit` safety rule. Secure fields are excluded before capture and leave no trace |
 
 Apps that do not expose an Accessibility window number, including Chromium and Electron apps, are matched to the window ID by on-screen bounds.
 
-This envelope is also published as a machine-readable JSON Schema at [`/schema/event.schema.json`](/schema/event.schema.json). It is the single contract all surfaces share, and the file the Rust core's types are tested against.
+This envelope is also published as a machine-readable JSON Schema at [`/schema/event.schema.json`](/schema/event.schema.json). It is the one contract the CLI and the MCP server share, and the Rust core's types are tested against it.
 
 ## Field size limits
 
@@ -56,7 +56,7 @@ Zanei measures these limits in UTF-8 bytes during normalization. A value at the 
 | 64 KiB (65,536 bytes) | `element.value`; every `data.text`, including `transcript.segment` and the independent safety check for `content.snapshot`; `content.snapshot.data.lines` as serialized JSON | Bounds per-field redaction, serialization, and in-memory batch cost. Snapshot collection stops at the limits above, so for that type this is only a core safety valve, for example against growth from redaction markers |
 | 4 KiB (4,096 bytes) | `window.title`; `element.title`; `data.prev_title` for `window.title`; `data.url` and `data.tab_title` for `browser.navigate` | URLs and titles are context metadata; normal values fit comfortably while abnormal OS or application payloads are rejected |
 
-The same limits are checked again after key-event coalescing and privacy redaction, because concatenation and replacement markers can increase the byte length. A browser event whose URL was removed cannot be evaluated against website filters, so it is discarded rather than bypassing those filters.
+The same limits are checked again after key-event coalescing and privacy redaction, because concatenation and replacement markers can increase the byte length. A browser event whose URL was removed cannot be evaluated against website filters, so the whole event is discarded.
 
 ## Event taxonomy
 
@@ -92,12 +92,12 @@ What each type carries in `data`, and whether the envelope's `window` / `element
 | `app.activate` | ✓ / — | — | empty; window context is included when available; derive the transition from consecutive activation events |
 | `app.launch` / `app.terminate` | — | — | empty |
 | `window.focus` | ✓ | — | empty (the focused window is in the envelope) |
-| `window.title` | ✓ | — | `prev_title` — the new title is in the envelope |
+| `window.title` | ✓ | — | `prev_title`; the new title is in the envelope |
 | `ui.focus` | ✓ | ✓ | `field_kind` |
 | `ui.click` | ✓ | ✓ | `button` (`left`/`right`/`other`), `click_count` |
 | `ui.value` | ✓ | ✓ | `field_kind`, `value_len`, `text`. `text` is the newly added authorized difference, or null; it is null in Chrome Incognito and website-filtered windows. `element.value` is never recorded for free-text or unknown fields |
 | `input.key` | ✓ | — | `kind`, `modifiers`, `count`, `combo`, `text`, `field_kind` (details below) |
-| `input.scroll` | ✓ | — | `direction`, `amount`, `count` — coalesced totals |
+| `input.scroll` | ✓ | — | `direction`, `amount`, `count` (coalesced totals) |
 | `browser.navigate` | ✓ | — | `url` (null only after size limiting), `tab_title`, `mode` (`"normal"` or `"unknown"`), `transition` (`navigate`/`tab_switch`/null) |
 | `clipboard.copy` | ✓ / — | — | `origin` (`copy_shortcut`/`unknown`), `content_kind` (`text`/`image`/`file`/`other`), `size_bytes`, `text`. Unknown origin has no app/window attribution or body |
 | `clipboard.paste` | ✓ | — | `content_kind`, `size_bytes`, `text`, and `field_kind` of the paste target |
@@ -108,7 +108,7 @@ What each type carries in `data`, and whether the envelope's `window` / `element
 | `transcript.segment` | — | — | `call_id`, `side` (`self` or `others`; all remote speakers are one side), `text` (after redaction; null when a text-content filter withholds bodies for the app or site, or after size limiting), `duration_ms`. `ts` is when the speech started |
 | `transcript.stop` | — | — | `call_id`, `reason`: `user_stopped`, `call_ended`, `paused`, `excluded`, `permission_lost`, `capture_failed`, `transcriber_failed`, `shutdown`, or `interrupted` (the recorder exited without stopping and closed the call on its next start) |
 
-Every transcript event of one call carries the same `call_id` (`call_` followed by a ULID). A call has one `transcript.start`, at most one `transcript.stop`, and segments only between them. The timeline counts a call's segments in one activity per session instead of listing them; read their text with `query --types transcript.*`.
+Every transcript event of one call carries the same `call_id` (`call_` followed by a ULID). A call has one `transcript.start`, at most one `transcript.stop`, and segments only between them. The timeline counts a call's segments as one activity per session; read their text with `query --types transcript.*`.
 
 `field_kind` classifies the focused input field: `text` / `search` / `url` / `email` / `number` / `other`, or null when focus is not on a text-like element. There is no `password` value. Text bodies require Accessibility to confirm a known non-secure input field; failure to confirm leaves `input.key.text` and pasted text null.
 
@@ -120,7 +120,7 @@ Value changes are batched while typing continues and recorded after a 1-second p
 
 Some apps expose a field's value to Accessibility but post no change notifications for it. For such a field, Zanei reads the value shortly after your keystrokes, Return, clicks, and window switches, and never periodically while you are idle. When Zanei first finds a focused field this way, it also emits `ui.focus` for it. These reads are best effort: text typed and submitted before Zanei reads the field can be lost, while text it has already read is kept, and input made before Zanei knows the field is not recorded as text.
 
-Because each event carries only the difference, a run of `ui.value` events does not reconstruct what was typed, and concatenating their `data.text` can produce wording the user never entered. An input method rewrites the tail of the value when it commits, so a later difference replaces part of an earlier one instead of continuing it. Read these events as evidence of what someone was writing about, not as a verbatim record. For the exact wording, look for a `content.snapshot` of the same window shortly afterwards: once the text is entered or sent, the app usually renders it in the visible part of the window, and a snapshot with `source: "macos.ax"` is the accurate thing to quote. A `macos.ocr` snapshot shows the wording too, but can contain recognition errors. It is available only while `capture.content_snapshot` is enabled and the app is inside its filter scope, a visit short enough to end before a snapshot trigger fires leaves none, and a snapshot covers only what was visible.
+Because each event carries only the difference, a run of `ui.value` events does not reconstruct what was typed, and concatenating their `data.text` can produce wording the user never entered. An input method rewrites the tail of the value when it commits, so a later difference can replace part of an earlier one. Read these events as evidence of what someone was writing about. For the exact wording, look for a `content.snapshot` of the same window shortly afterwards: once the text is entered or sent, the app usually renders it in the visible part of the window, and a snapshot with `source: "macos.ax"` is the accurate thing to quote. A `macos.ocr` snapshot shows the wording too, but can contain recognition errors. It is available only while `capture.content_snapshot` is enabled and the app is inside its filter scope, a visit short enough to end before a snapshot trigger fires leaves none, and a snapshot covers only what was visible.
 
 A value change with no authorizing input (a different app, a different focused element, more than 3 seconds after the last input, or a Chrome window whose text bodies are suppressed) is not recorded as text: `data.text` is null and only `value_len` describes the resulting value. Deletion likewise has `text: null`. Voice input does not itself open an authorization window because it has no recorded keystroke or paste trigger. If voice text is inserted while a 3-second window opened by a preceding recorded keystroke or paste for the same app and focused-element generation is still active, that text can be included in the authorized difference.
 
@@ -136,7 +136,7 @@ The exact shape of "fact of typing + field type by default, content opt-in":
 | `delete` | Backspace / Delete | null | null | yes |
 | `other` | Esc, F-keys, media keys | null | null | no |
 
-A shortcut is an action rather than content, so `combo` is recorded without opt-in; shortcuts such as saves, commits, and tab switches are a primary input to the timeline. `input.key.text` also requires inactive Secure Input, a known non-secure Accessibility field, and an eligible Chrome window when Chrome is active.
+A shortcut is an action, so `combo` is recorded without opt-in; shortcuts such as saves, commits, and tab switches are a primary input to the timeline. `input.key.text` also requires inactive Secure Input, a known non-secure Accessibility field, and an eligible Chrome window when Chrome is active.
 
 ### `content.snapshot` in detail
 
@@ -211,13 +211,13 @@ Only content (what you typed or copied) is opt-in. Facts of use (shortcuts, clic
 
 ## Schema versioning
 
-The envelope version is per event type and payload, not a global output version. The 13 original types require `v: 1`; current `content.snapshot` events require `v: 4`; `audio_input.start`, `audio_input.stop`, and the `transcript.*` types require `v: 5`. The store keeps no version per row; a stored snapshot's shape determines how it is read. `query`, `export`, and MCP `query_events` return retained v2 snapshots as `v: 2` with their `complete` field rather than an invented cut-off reason, and snapshots stored as v3 by earlier releases as `v: 4` with source `macos.ax` and an identical payload, without `lines`. No store migration is involved. A `v: 3` event in JSON, for example in an NDJSON file written by an earlier release, remains valid. A consumer that understands only an older `v` does not need to accept a newer one, and Zanei releases from before `v: 4` cannot interpret the `v: 4` snapshots that later releases write. The envelope, event taxonomy, contexts, and per-version payloads are closed: `content.snapshot` with `v: 1`, v2 with `cutoff`, v3 or v4 with `complete`, `lines` in v2 or v3, a v4 `macos.ocr` event without `lines`, a v4 event with another source that has `lines`, one of the 13 original types with v2, v3, v4, or v5, an `audio_input` or `transcript` type with any `v` other than 5, unknown fields, and unknown event types are invalid. Adding a type requires a new minimum `v`. It needs no store migration: store readers from earlier releases skip rows of a type they do not recognize, as described below.
+The envelope version is set per event type and payload. The 13 original types require `v: 1`; current `content.snapshot` events require `v: 4`; `audio_input.start`, `audio_input.stop`, and the `transcript.*` types require `v: 5`. The store keeps no version per row; a stored snapshot's shape determines how it is read. `query`, `export`, and MCP `query_events` return retained v2 snapshots as `v: 2` with their `complete` field, and snapshots stored as v3 by earlier releases as `v: 4` with source `macos.ax` and an identical payload, without `lines`. No store migration is involved. A `v: 3` event in JSON, for example in an NDJSON file written by an earlier release, remains valid. A consumer that understands only an older `v` does not need to accept a newer one. The envelope, event taxonomy, contexts, and per-version payloads are closed: `content.snapshot` with `v: 1`, v2 with `cutoff`, v3 or v4 with `complete`, `lines` in v2 or v3, a v4 `macos.ocr` event without `lines`, a v4 event with another source that has `lines`, one of the 13 original types with v2, v3, v4, or v5, an `audio_input` or `transcript` type with any `v` other than 5, unknown fields, and unknown event types are invalid. Adding a type requires a new minimum `v`. It needs no store migration: store readers from earlier releases skip rows of a type they do not recognize, as described below.
 
-Store readers skip rows whose event type they do not recognize instead of failing the whole read. CLI `query` and `export` keep their JSON array shapes and warn with the skipped count on stderr; `--quiet` suppresses the warning. MCP `query_events`, `timeline --format json`, and structured MCP `get_timeline` report the count as `skipped_unknown_types` in their existing result objects.
+Store readers skip rows whose event type they do not recognize, and the rest of the read succeeds. CLI `query` and `export` keep their JSON array shapes and warn with the skipped count on stderr; `--quiet` suppresses the warning. MCP `query_events`, `timeline --format json`, and structured MCP `get_timeline` report the count as `skipped_unknown_types` in their existing result objects.
 
 ## Reading content snapshots
 
-`query` and MCP `query_events` do not return `content.*` when no type filter is supplied. Request `content.snapshot` or `content.*` explicitly, preferably with a narrow time range and small limit. The results contain snapshots from both sources; tell them apart by `source`. Other event families may be requested alongside it. `export` is a backup surface and includes every type in every format by default; use `--types` to narrow it.
+`query` and MCP `query_events` do not return `content.*` when no type filter is supplied. Request `content.snapshot` or `content.*` explicitly, preferably with a narrow time range and small limit. The results contain snapshots from both sources; tell them apart by `source`. Other event families may be requested alongside it. `export` is meant for backups and includes every type in every format by default; use `--types` to narrow it.
 
 Timeline output never includes snapshot bodies. Each session reports how many snapshots belong to it: Markdown adds `Content snapshots: N` after activity lines and omits the line for zero, while JSON always includes `content_snapshots`, including zero.
 
@@ -230,10 +230,10 @@ Navigations are observed when the tab, window, title, or page load changes. An i
 | Browser | URL capture (current) | Private windows |
 | --- | --- | --- |
 | **Google Chrome** | ✅ Supported | `mode` suppresses Incognito URL events and text-content bodies |
-| Brave / Edge / Vivaldi (Chromium family) | ❌ Not supported — the collector only launches for Chrome's bundle ID | No URL capture, so no private-window handling applies |
+| Brave / Edge / Vivaldi (Chromium family) | ❌ Not supported; Zanei reads only Chrome's bundle ID | No URL capture, so no private-window handling applies |
 | **Safari** | ✅ Supported | `mode: "unknown"`; private-window exclusion is not guaranteed |
 | **Firefox** | ❌ Not supported | AppleScript has no URL API |
-| **Arc** | ❌ Not supported (unverified) | Chromium-based but limited AppleScript support |
+| **Arc** | ❌ Not supported | Zanei reads only Chrome and Safari |
 
 :::warning[Window titles]
 Chrome Incognito and website-filtered windows keep text-content-derived bodies null, but still produce `window.title` and interaction metadata like other windows. Browsers without URL capture have no private-mode body suppression. To suppress Chrome titles too, exclude the browser itself with `zanei filter exclude-app add com.google.Chrome` (see [filters](/guides/filters)).
@@ -243,7 +243,7 @@ Safari URL capture and website filtering do not require an embedding-specific co
 
 ## Two layers of data
 
-- **Raw event layer** — complete and machine-readable; what `query`, `record`, and `export` return.
-- **Timeline layer** — human/LLM-readable; session splitting, dedup, coalescing, token-budgeted serialization. What [`timeline`](/reference/cli#timeline) and [`get_timeline`](/reference/mcp#get_timeline) return.
+- **Raw events**: complete and machine-readable. `query`, `record`, and `export` return them.
+- **Timeline**: readable by people and LLMs. Events are split into sessions, merged, and fit into a token budget. [`timeline`](/reference/cli#timeline) and [`get_timeline`](/reference/mcp#get_timeline) return it.
 
 Timeline sessions carry `event_ids` back-references to the underlying raw events. JSON output includes at most 100 IDs per session and sets `event_ids_truncated: true` when more exist; the field is always present, including when false. If the token budget is still exceeded, all `event_ids` are omitted before sessions are removed.
