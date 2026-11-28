@@ -1,128 +1,116 @@
 ---
 title: CLI リファレンス
-description: zanei の全コマンド・フラグ・共通規約・終了コード。
+description: zanei のコマンド、フラグ、共通の決まり、終了コード。
 ---
 
-すべての機能は単一バイナリ `zanei` に入っています。デーモン管理、権限診断、データ取得、フィルタ管理、agent セットアップ、MCP サーバまでこの 1 つで完結します。CLI と [MCP サーバ](/ja/reference/mcp)は同一コア・同一ストアの薄いラッパーであり、このページの規約を共有します。
-
-- 署名・notarize 済みの単一 Rust バイナリ。外部ランタイム依存なし。
-- 完全ローカルで動作し、CLI はいかなる外部送信も行いません。
-- 破壊的操作（`purge`）以外は副作用が小さく、agent から安全に呼べます。
+`zanei` コマンドで、記録の開始と停止、権限の診断、記録の読み出し、フィルタの管理、エージェントの設定、MCP サーバの起動ができます。CLI と [MCP サーバ](/ja/reference/mcp)は同じストアを読み、このページの決まり（時間の書き方、イベント型、出力形式）を共有します。CLI がネットワークに接続することはありません。
 
 ## コマンド一覧
 
 | コマンド | 概要 |
 | --- | --- |
-| [`doctor`](#doctor) | macOS 権限と recorder health の診断、権限付与の誘導 |
-| [`start`](#start) | バックグラウンド記録の開始（launchd） |
-| [`stop`](#stop) | 記録停止と登録解除（データは保持） |
-| [`pause`](#pause) / [`resume`](#resume) | 記録の一時停止 / 再開 |
-| [`status`](#status) | 稼働状態・イベント件数・ストア情報 |
+| [`doctor`](#doctor) | macOS の権限とレコーダーの状態を調べ、足りない権限の付け方を案内する |
+| [`start`](#start) | launchd でバックグラウンドの記録を始める |
+| [`stop`](#stop) | 記録を止め、launchd から登録を外す（データは残る） |
+| [`pause`](#pause) / [`resume`](#resume) | 記録を一時停止する / 再開する |
+| [`status`](#status) | 動作の状態、イベントの件数、ストアの情報を表示する |
 | [`meeting`](#meeting) | 通話の文字起こしを始める・止める・準備する |
-| [`record`](#record) | 前面での捕捉を stdout/ファイルへ（デバッグ・パイプ用） |
-| [`query`](#query) | 条件付きで生イベントを取得 |
-| [`timeline`](#timeline) | LLM-ready・token budget 付きタイムライン |
-| [`export`](#export) | 生イベントの一括ダンプ |
-| [`purge`](#purge) | 保存イベントの手動削除（破壊的） |
-| [`apps`](#apps) | filter 選択用の app 一覧 |
-| [`filter`](#filter) | capture-time 許可/不許可リストの管理 |
-| [`config`](#config) | 設定の初期化・表示・パス・編集 |
-| [`mcp`](#mcp) | stdio MCP サーバの起動 |
-| [`setup`](#setup) | agent 向け指示と MCP 連携の設定 |
+| [`record`](#record) | デーモンにせず、その場でイベントを標準出力かファイルに書く（デバッグやパイプ用） |
+| [`query`](#query) | 条件に合う生のイベントを取り出す |
+| [`timeline`](#timeline) | トークン数の上限に収めたタイムラインを作る |
+| [`export`](#export) | 生のイベントをまとめて書き出す |
+| [`purge`](#purge) | 保存したイベントを手で削除する（元に戻せない） |
+| [`apps`](#apps) | フィルタで選べるアプリを一覧する |
+| [`filter`](#filter) | 記録するときに使う許可リストと除外リストを管理する |
+| [`config`](#config) | 設定ファイルを作る・表示する・パスを表示する・編集する |
+| [`mcp`](#mcp) | stdio の MCP サーバを起動する |
+| [`setup`](#setup) | エージェント向けの指示と MCP の登録を設定する |
 
 ## グローバルオプション
 
-すべてのサブコマンドで有効です。
+どのサブコマンドにも使えます。
 
 | フラグ | 説明 |
 | --- | --- |
-| `--config <path>` | 設定ファイルパスの上書き（既定 `~/.config/zanei/config.toml`） |
-| `--store <path>` | ストアパスの上書き（既定 `~/.local/state/zanei/store.sqlite`） |
-| `--json` | 対応コマンドで JSON 出力を選択。詳細は[出力形式](#出力形式)を参照 |
-| `-q, --quiet` | 進捗・注意書きを抑制 |
-| `-v, --verbose` | 詳細ログを stderr へ |
-| `--version` / `--help` | バージョン / ヘルプ |
+| `--config <path>` | 設定ファイルのパスを変える（既定は `~/.config/zanei/config.toml`） |
+| `--store <path>` | ストアのパスを変える（既定は `~/.local/state/zanei/store.sqlite`） |
+| `--json` | 対応するコマンドで JSON を出力する。[出力形式](#出力形式)を参照 |
+| `-q, --quiet` | 進み具合の表示と注意書きを出さない |
+| `-v, --verbose` | 詳しいログを stderr に出す |
+| `--version` / `--help` | バージョン / ヘルプを表示する |
 
 ### 環境変数
 
 | 変数 | 説明 |
 | --- | --- |
-| `ZANEI_STORE_KEY_FILE=<path>` | ストアの暗号化鍵をログインキーチェーンではなくこのファイル（16 進数 64 文字）から読みます。ファイルとそのディレクトリがなければ recorder が作成します（mode 0600）。ソースからのビルド向けの開発用上書きです。ad-hoc 署名はビルドのたびに変わるため、そのままではキーチェーンのダイアログが出ます。常用向けではありません：鍵がディスク上に置かれます |
+| `ZANEI_STORE_KEY_FILE=<path>` | ストアの暗号鍵を、ログインキーチェーンの代わりにこのファイル（16 進数 64 文字）から読みます。ファイルやそのディレクトリがなければ、レコーダーが作ります（モード 0600）。ソースからビルドするときのための設定です。ad-hoc 署名はビルドのたびに変わるので、この設定がないとビルドごとにキーチェーンのダイアログが出ます。鍵がディスクに置かれるため、普段の利用には向きません |
 
 ## 共通規約
 
-### 時間表現
+### 時間の指定
 
-`--since` / `--until` が受け取る値は次のとおりです。
+`--since` と `--until` には次の値を渡せます。
 
 | 形式 | 例 | 意味 |
 | --- | --- | --- |
-| 相対 | `15m` `2h` `1d` `1w` | 現在からの遡り。単位は `s` `m` `h` `d` `w` |
-| 絶対 | `2026-08-16T09:00:00Z` | RFC3339 タイムスタンプ |
-| キーワード | `now` | 現在時刻（主に `--until` 用） |
+| 相対 | `15m` `2h` `1d` `1w` | 今からさかのぼる時間。単位は `s` `m` `h` `d` `w` |
+| 絶対 | `2026-08-16T09:00:00Z` | RFC3339 の時刻 |
+| キーワード | `now` | 今の時刻（主に `--until` で使う） |
 
-`--until` の既定は `now`。`--since` の既定はコマンドごとに `timeline` = `1h`、`query` = `15m`、`export` = `24h`。
+`--until` を省くと `now` です。`--since` を省いたときの値はコマンドで違い、`timeline` は `1h`、`query` は `15m`、`export` は `24h` です。
 
 ### イベント型
 
-`--types` は[イベント型](/ja/reference/events)のカンマ区切りリストを受け取ります。末尾ワイルドカード（`browser.*`）が使えます。
+`--types` には[イベント型](/ja/reference/events)をカンマ区切りで渡します。`browser.*` のように末尾にワイルドカードを使えます。
 
 ### 出力形式
 
-`--format` オプションを持つコマンドは次の値をサポートします。
+`--format` を持つコマンドは次の値を受け付けます。
 
-| 値 | 対象コマンド | 説明 |
+| 値 | 使えるコマンド | 説明 |
 | --- | --- | --- |
-| `jsonl` | `query`・`export`・`record` | 1 行 1 イベントの生イベント（機械可読） |
-| `json` | `query`・`export`・`timeline` | 単一 JSON。`query` と `export` は event array、`timeline` は構造化 timeline object |
-| `md` | `timeline` | LLM-ready Markdown（既定） |
-| `table` | `query` | 人間可読の整形テーブル |
-| `sqlite` | `export` | 範囲内のストアの平文 SQLite スナップショット。`--out` が必須 |
+| `jsonl` | `query`、`export`、`record` | 1 行に 1 つの生イベント |
+| `json` | `query`、`export`、`timeline` | 1 つの JSON。`query` と `export` はイベントの配列、`timeline` は構造化したタイムライン |
+| `md` | `timeline` | Markdown（既定） |
+| `table` | `query` | 人が読むための表 |
+| `sqlite` | `export` | 範囲内のストアを平文の SQLite ファイルに書き出す。`--out` が必要 |
 
-診断・状態コマンドは、これとは別の固定出力です。
-
-| コマンド | 機械可読出力 | `--json` なし |
-| --- | --- | --- |
-| `status`・`doctor` | グローバル `--json` のみ。`--format` は受け取らない | 固定の人間向け出力 |
+`status` と `doctor` は `--format` を受け付けません。機械向けの出力はグローバルの `--json` で選び、付けなければ決まった形の人向けの出力になります。
 
 ### 終了コード
 
 | コード | 意味 |
 | --- | --- |
-| `0` | 正常。バックグラウンド `start` も、recorder は生存しているが 20 秒待っても権限 snapshot が Pending の場合はこのコードを使います。ダイアログの表示には時間がかかる場合があり、何も表示されていなければ `zanei doctor --fix` を実行するよう案内します |
-| `1` | 一般エラー。`status` は `store_locked` を含むすべての `store_*` state にもこのコードを使います |
-| `2` | 使用法エラー（引数不正） |
-| `3` | **確定した権限不足**。バックグラウンド `start` は、起動済みの recorder が権限 snapshot で必要な TCC 権限の不足を報告した場合だけこのコードを使います。`doctor` も診断結果に同じコードを使います |
-| `4` | デーモン未起動（`status`・`stop` 等で対象がない） |
+| `0` | 成功。バックグラウンドの `start` は、レコーダーは動いているのに 20 秒待っても権限の確認が終わらないときも、このコードで終わります。そのときは、ダイアログが出るまで少しかかることがあると伝え、何も出ていなければ `zanei doctor --fix` を実行するよう案内します |
+| `1` | 一般的なエラー。`status` は `store_locked` を含むすべての `store_*` の状態でもこのコードを返します |
+| `2` | 使い方の誤り（引数が正しくない） |
+| `3` | **必要な権限が足りないと確定した**。バックグラウンドの `start` がこのコードを返すのは、起動したレコーダーが必要な TCC 権限の不足を報告したときだけです。`doctor` も診断の結果に同じコードを使います |
+| `4` | デーモンが動いていない（`status` や `stop` などで対象がない） |
 
 ---
 
 ## `doctor`
 
-recorder health と、設定中の source・content opt-in に必要な TCC 権限（アクセシビリティ / 入力監視 / オートメーション）の付与状況を診断します。content snapshot が有効な間は、文字認識フォールバックが使う任意の画面収録権限も表示します。
+レコーダーの状態と、TCC 権限（アクセシビリティ、入力監視、オートメーション）が付いているかを調べます。どの権限が必要かは、設定している記録の種類と内容の記録の設定で決まります。content snapshot が有効な間は、文字認識のフォールバックが使う画面収録の権限（任意）も表示します。
 
 ```bash
-zanei doctor            # 人間可読。不足があれば付与手順と System Settings ペインを案内
-zanei doctor --fix      # 不足権限の設定ペインを対話的に順番に開く（付与自体はユーザー操作）
-zanei doctor --json     # agent 向け機械可読
+zanei doctor            # 人が読む形。足りない権限があれば、付け方とシステム設定のパネルを案内
+zanei doctor --fix      # 足りない権限の設定パネルを順に開く（許可するのは利用者）
+zanei doctor --json     # エージェント向けの機械が読む形
 ```
 
 | フラグ | 説明 |
 | --- | --- |
-| `--fix` | 不足している権限の System Settings ペインを対話的に順番に開く |
-| `--json` | 機械可読出力 |
+| `--fix` | 足りない権限のシステム設定のパネルを 1 つずつ開く |
+| `--json` | 機械が読む形で出力する（グローバルオプション） |
 
-`--fix` は不足権限を 1 ペインずつ処理し、次のペインを開く前に Return キー入力を待ちます。
-最後のペインの後には追加の待機はありません。`--json --fix` を併用しても対話は無効にならず、
-まず JSON report を出力した後、必要権限が不足していれば同じ対話フローに入ります。
-したがって、この組み合わせの stdout は JSON だけにはなりません。content snapshot が有効で、
-recorder が画面収録を未許可と報告している場合、`--fix` は画面収録のペインも開きます。必要権限の
-ペインがあればその後に、必要権限に不足がなければ画面収録のペインだけを開き、入力監視と同じ
-`Zanei.app` をコピーして Finder に表示します。
+`--fix` は足りない権限のパネルを 1 つずつ開き、次のパネルを開く前に Return を待ちます。最後のパネルの後は待ちません。`--json --fix` と組み合わせても対話は残ります。先に JSON を出力し、必要な権限が足りなければ、そのあと同じ対話に入ります。そのため標準出力は JSON だけになりません。
 
-- 必要権限がひとつでも欠けていれば**終了コード 3**。画面収録は任意の権限で、終了コード 3 の原因にはなりません。
-- `input_monitoring` が「必須」になるのは `input.*` または `ui.click` を捕捉する設定です。
-  `input` と `ui` のどちらも選択しない構成では、欠けていても `ok` です。
+content snapshot が有効で、レコーダーが画面収録を未許可と報告しているときは、`--fix` は画面収録のパネルも開きます。必要な権限のパネルがあればその後に開き、なければ画面収録のパネルだけを開きます。このとき、入力監視と同じく `Zanei.app` のパスをコピーして Finder に表示します。
+
+- 必要な権限が 1 つでも足りなければ**終了コード 3** です。画面収録は任意の権限なので、終了コード 3 の原因になりません。
+- 入力監視（`input_monitoring`）が必要になるのは、`input.*` か `ui.click` を記録する設定のときです。
+  `input` と `ui` のどちらも選んでいなければ、入力監視がなくても `ok` です。
 
 `--json` の出力は次のとおりです。
 
@@ -165,88 +153,155 @@ recorder が画面収録を未許可と報告している場合、`--fix` は画
 }
 ```
 
-capability の `state` は `available` / `action_required` / `deferred` で、`capture_screen` は `unavailable` にもなります。内側の macOS `detail` がネイティブな permission 名と `granted` / `denied` / `not_determined`、対応する System Settings URL、必要な場合は target bundle ID を所有します。`reported_by_recorder` は、新鮮な recorder heartbeat 由来なら `true` です。heartbeat がなければ `doctor` 自身のプロセスから probe して `false` とし、人間向け出力には recorder 自身の権限を見るには起動が必要という注記を加えます。
+各 capability の `state` は `available`、`action_required`、`deferred` のどれかで、`capture_screen` だけは `unavailable` にもなります。macOS での中身は内側の `detail` にあります。macOS の権限名、`granted` / `denied` / `not_determined` の状態、システム設定の URL、必要なら対象アプリの bundle ID が入ります。
 
-`capture_screen` は、content snapshot の文字認識フォールバックに使う任意の画面収録権限です。報告するのは recorder だけで、`capture.content_snapshot` が有効な場合に限ります。macOS 14 未満では state が `unavailable` になります。常に `required: false` で、`ok` にも終了コードにも影響しません。ローカルの probe では recorder ではなくターミナルの権限を調べることになるため、新鮮な recorder heartbeat がない場合を含め recorder が報告していなければ `doctor` はこの項目を省き、人間向け出力ではフォールバックの状態を不明と表示します。人間向け出力では画面収録を任意の権限として示し、`OCR fallback off: Screen Recording not granted` や `OCR fallback unavailable: requires macOS 14` のようにフォールバックの状態を表示します。
+結果がレコーダーの新しい生存報告（[`status`](#status) の `heartbeat_freshness` が `fresh`）から来ていれば、`reported_by_recorder` は `true` です。生存報告がなければ、`doctor` は自分のプロセスで権限を調べて `false` にします。人向けの出力には、レコーダー自身の権限を見るには起動が必要だと書き添えます。
 
-`store_key` はストアの暗号化鍵の所在を報告します。`state` は `key_store`（鍵が見つかった。`detail` にログインキーチェーンか開発用上書き `ZANEI_STORE_KEY_FILE` かの所在が入る）、`not_needed`（ストアがない・平文・認識できない）、`missing`（ストアは暗号化されているが鍵がない）、`mismatch`（鍵でこのストアを復号できない）、`key_store_locked` / `key_store_denied`（`detail` にプラットフォームの案内。例：ログインキーチェーンがロックされている）、`unavailable` のいずれかです。`detail` は補足がある場合だけ含まれます。人間向け出力では権限の表の後に `Store key: ...` の行が加わります。ストアがロックされていても `doctor` は失敗せず、鍵の状態を報告し、権限は自身のプロセスから probe します。
+`capture_screen` は、content snapshot の文字認識フォールバックが使う画面収録の権限です。報告するのはレコーダーだけで、`capture.content_snapshot` が有効なときに限ります。macOS 14 より前では `unavailable` です。いつも `required: false` で、`ok` にも終了コードにも影響しません。`doctor` が自分で調べると、レコーダーの代わりにターミナルの権限を見てしまいます。そのため、レコーダーが報告していないとき（新しい生存報告がないときを含む）はこの項目を出さず、人向けの出力ではフォールバックの状態を「不明」と表示します。人向けの出力は画面収録を任意の権限として示し、`OCR fallback off: Screen Recording not granted` や `OCR fallback unavailable: requires macOS 14` のようにフォールバックの状態を書きます。
+
+`store_key` はストアの暗号鍵の状態です。`detail` は補足があるときだけ入ります。
+
+| `state` | 意味 |
+| --- | --- |
+| `key_store` | 鍵が見つかった。`detail` に場所（ログインキーチェーンか、開発用の `ZANEI_STORE_KEY_FILE`）が入る |
+| `not_needed` | ストアがない、平文である、または形式が分からない |
+| `missing` | ストアは暗号化されているが、鍵がない |
+| `mismatch` | 鍵でこのストアを開けない |
+| `key_store_locked` / `key_store_denied` | `detail` に macOS の案内が入る（例: ログインキーチェーンがロックされている） |
+| `unavailable` | ほかの理由で鍵を読めない。`detail` に理由が入る |
+
+人向けの出力では、権限の表の後に `Store key: ...` の行が入ります。ストアがロックされていても `doctor` は失敗しません。鍵の状態を報告し、権限は自分のプロセスで調べます。
 
 ### Recorder health
 
-`health.state` は store lock と永続化済み recorder status から得られる証拠だけを次のように分類します。
+`health.state` は、ストアのロックと保存されたレコーダーの状態から分かることだけで、次のように分けます。
 
 | 状態 | 意味 |
 | --- | --- |
-| `healthy` | 現在の store owner と recorder status が一致し、status が running で、現在の degraded 理由がない |
-| `degraded` | 現在の store owner と running recorder status が一致し、現在の degraded 理由が 1 件以上ある |
-| `stopped` | recorder status は読めるが、現在の owner がいない |
-| `stale` | owner と永続化済み recorder instance は一致するが、その status は current と認められない（`status.running` が false） |
-| `suspected_unavailable` | store owner はいるが、永続化済み recorder instance と一致しない |
-| `status_unreadable` | 選択した store status の存在確認・open・読み取りに失敗する |
-| `status_missing` | 選択した store が存在しない |
+| `healthy` | ストアを持っているレコーダーが保存された状態と一致し、動作中で、いま不調の理由がない |
+| `degraded` | ストアを持っているレコーダーが保存された動作中の状態と一致し、いま不調の理由が 1 つ以上ある |
+| `stopped` | 状態は読めるが、ストアを持っているレコーダーがいない |
+| `stale` | ストアを持っているレコーダーは保存された状態と一致するが、その状態が動作中になっていない（`status.running` が false） |
+| `suspected_unavailable` | ストアを持っているレコーダーはいるが、保存された状態と一致しない |
+| `status_unreadable` | 選んだストアの確認、オープン、状態の読み取りのどれかに失敗した |
+| `status_missing` | 選んだストアがない |
 
-`health` object の field は次のとおりです。
+`health` の中身は次のとおりです。
 
 | フィールド | JSON 型 | 意味 |
 | --- | --- | --- |
-| `state` | string | 上記のいずれかの状態 |
-| `degraded` | `object<string, string>` \| null | 現在の component/reason map。読める証拠が現在の owner に属さない場合は空、status が missing または unreadable の場合は null |
-| `collector_failures` | `object<string, integer>` \| null | collector ごとの永続化済み累積失敗数。回復しても count は reset されない。status が missing または unreadable の場合は null |
-| `status_error` | string。通常は省略 | 選択した store の検査または status 読み取りの失敗詳細。`status_unreadable` の場合だけ存在する |
+| `state` | string | 上の表の状態 |
+| `degraded` | `object<string, string>` \| null | いまの不調を、部品の名前と理由の組で並べたもの。読めた状態がいまのレコーダーのものでなければ空。状態がない、または読めないときは null |
+| `collector_failures` | `object<string, integer>` \| null | collector ごとの失敗回数の累計。回復しても 0 に戻らない。状態がない、または読めないときは null |
+| `status_error` | string（ふだんは省略） | 選んだストアを確かめたとき、または状態を読んだときの失敗の詳細。`status_unreadable` のときだけ入る |
 
-人間向け出力では `Store key:` の後に次の固定行が加わります。
+人向けの出力では、`Store key:` の後に次の行が入ります。
 
 | 行 | 値 |
 | --- | --- |
-| `COLLECTOR HEALTH` | `health.state`。現在の degraded entry ごとに indented `component: reason` 行が続く |
-| indented `status: detail` | `status_unreadable` の場合だけ表示 |
-| `COLLECTOR FAILURES none` | status を読み取れ、累積 map が空 |
-| `COLLECTOR FAILURES -` | status が missing または unreadable |
-| `COLLECTOR FAILURES` | 累積 entry ごとに indented `component: count` 行が続く |
+| `COLLECTOR HEALTH` | `health.state`。続けて、いまの不調ごとに字下げした `component: reason` の行 |
+| 字下げした `status: detail` | `status_unreadable` のときだけ |
+| `COLLECTOR FAILURES none` | 状態が読め、累計が空 |
+| `COLLECTOR FAILURES -` | 状態がない、または読めない |
+| `COLLECTOR FAILURES` | 続けて、累計ごとに字下げした `component: count` の行 |
 
-人間向けの component 名・reason・status error に含まれる制御文字は、見える escape として表示されます。recorder health は `doctor` の終了方針を変えません。終了コード 3 は引き続き必要権限の不足を意味し、health が `degraded` であるだけでは `doctor` は失敗しません。
+部品の名前、理由、状態のエラーに制御文字があれば、見える形にエスケープして表示します。レコーダーの状態は `doctor` の終了コードを変えません。終了コード 3 は必要な権限の不足だけを表し、`degraded` であっても `doctor` は失敗しません。
 
-人間向け出力の最終行には、必ず次の操作が表示されます。必要な権限が denied の場合は、
-`zanei start` で recorder に権限を要求させ、ダイアログと System Settings の案内に従います。
-アクセシビリティにはバンドル版が `Zanei` として自動追加されますが、入力監視はダイアログでの
-付与が有効でも行がないことがあります。再起動後は一覧ではなく、recorder 由来の `doctor` の
-結果を正とします。手動の `+` walkthrough では、バンドル実行時は `Zanei.app` のルート、
-素のバイナリでは実行ファイルの path をコピーします。Command-Shift-G（または `~` 1 文字）で
-その path を選択します。手動追加した bundle の行は定着します。設定と解除の全体は
-[権限ガイド](/ja/guides/permissions)を参照してください。Chrome Automation が `not_determined` の
-場合は事前操作不要で、Zanei が初めて Chrome に問い合わせる際に macOS が確認します。
-未署名または ad-hoc 署名のビルドでは、再ビルド時に付与済み権限がリセットされる旨も警告します。
+人向けの出力の最後の行には、いつも次にやることが出ます。必要な権限が許可されていなければ、付け方を順に案内します。`zanei start` でレコーダーに権限を求めさせ、ダイアログとシステム設定の案内に従ってください。アクセシビリティにはバンドル版が `Zanei` として自動で追加されます。入力監視は、ダイアログで許可して有効になっていても一覧に行が出ないことがあります。再起動したあとは、一覧の表示よりも、レコーダーが報告した `doctor` の結果を信じてください。
+
+手で `+` から追加するときは、バンドルから動かしていれば `Zanei.app` のパスを、バイナリを直接動かしていれば実行ファイルのパスをコピーします。Command-Shift-G（または `~` を 1 文字入力）でそのパスを選びます。手で追加したバンドルの行は残ります。設定と解除の流れは[権限ガイド](/ja/guides/permissions)を参照してください。
+
+Chrome のオートメーションが `not_determined` なら、前もって操作する必要はありません。Zanei が初めて Chrome に問い合わせるときに macOS が確認します。署名していないビルドや ad-hoc 署名のビルドでは、ビルドし直すと許可した権限がリセットされることも警告します。
 
 ## `start`
 
-launchd に登録し、バックグラウンド記録を開始します。
-既に agent が登録されている場合は、launchd による登録解除の完了を最大 10 秒待ってから再登録します。
-バックグラウンド起動では、まずデーモンの生存報告を待ちます。デーモンは 10 秒以内に store を確保する必要があります。store を開いている間（upgrade 後の初回起動では大きな store の移行を含む場合があります）は、登録から最大 3 分まで待ち続け、10 秒を過ぎると `--quiet` でなければ stderr に `Waiting for the recorder to finish opening the store; the first start after an upgrade can take a while...` を 1 回だけ表示します。デーモンが store を確保しない、3 分経っても store を開き終えない、または生存報告の前に終了した場合、`start` は **終了コード 1** で失敗し、デーモンは launchd に登録されたまま残ります。生存報告の後、下記の権限確認にさらに最大 20 秒かかる場合があります。
-recorder は起動時に、必要かつ未付与のアクセシビリティと入力監視を 1 回要求します。content snapshot が有効な場合は、続けて任意の画面収録権限を、未許可なら 1 回要求します。これは終了コードに影響しません（[権限ガイド](/ja/guides/permissions#画面収録)）。オートメーションは Chrome への初回の実 Apple Event まで要求しません。
+launchd に登録して、バックグラウンドの記録を始めます。
 
 ```bash
-zanei start              # バックグラウンド記録を開始
-zanei start --foreground # デーモン化せず前面で実行（開発・デバッグ用）
-zanei start --paused     # 記録を停止した状態で起動し、`zanei resume` まで維持
+zanei start              # バックグラウンドの記録を始める
+zanei start --foreground # デーモンにせず手前で動かす（開発・デバッグ用）
+zanei start --paused     # 記録を止めた状態で起動し、`zanei resume` まで止めておく
 ```
 
 | フラグ | 説明 |
 | --- | --- |
-| `--foreground` | デーモン化せず前面で実行 |
-| `--paused` | 記録を停止した状態で recorder を起動する。解除は [`resume`](#resume) |
+| `--foreground` | デーモンにせず手前で動かす |
+| `--paused` | 記録を止めた状態でレコーダーを起動する。止めるのをやめるには [`resume`](#resume) |
+| `--exit-on-stdin-eof` | `--foreground` が必要。親プロセスが stdin を閉じたら終了する。stdin がターミナルだと使えない |
 | `--host-events` | `--foreground` が必要。検知した通話の文字起こしの確認を Zanei でなく親プロセス（host）が出す。recorder は stdout に [host への出来事](#host-への出来事) を書く |
 
-`--paused` は recorder プロセスが存在するより前に pause をストアへ記録するため、起動から後続の
-[`pause`](#pause) までの間にイベントが捕捉される窓はありません。recorder は store lock を獲得する
-のと同じ起動処理でこの要求を読み、すべての collector を停止した状態で立ち上がります。
-`--foreground` と併用でき、ストア（および暗号鍵）が存在しない場合は作成します。
+### 起動を待つ流れ
 
-pause の唯一の source of truth はストアです。`--paused` は launch agent に記憶されないため、
-クラッシュ後に launchd が再起動した recorder はその時点のストアの内容に従い、
-[`resume`](#resume) は `--paused` による pause も通常どおり解除します。要求は無期限 — `pause` が
-行える最も強い pause — であるため、ストアに既にある pause が弱められることはありません。
-他の recorder が既にストアを所有している場合、`--paused` はその recorder の pause 状態を変更せず
-**終了コード 1** で失敗します。
+すでに登録があれば、launchd が登録を外し終えるまで最大 10 秒待ってから、登録し直します。
+
+バックグラウンドで起動すると、まずレコーダーの生存報告を待ちます。レコーダーは 10 秒以内にストアを確保する必要があります。ストアを開いている間は、登録から最大 3 分まで待ちます。アップグレードの後の最初の起動では、大きなストアの移行に時間がかかることがあるためです。10 秒を過ぎると、`--quiet` がなければ stderr に `Waiting for the recorder to finish opening the store; the first start after an upgrade can take a while...` を 1 回だけ出します。
+
+次の場合、`start` は**終了コード 1** で失敗します。レコーダーは launchd に登録されたまま残ります。
+
+- レコーダーがストアを確保しない
+- 3 分たってもストアを開き終わらない
+- 生存報告の前にレコーダーが終了した
+
+生存報告が届いたあと、次の権限の確認にさらに最大 20 秒かかることがあります。
+
+### 権限の確認
+
+レコーダーは起動のときに、必要なのに許可されていないアクセシビリティと入力監視を 1 回だけ求めます。content snapshot が有効なら、続けて画面収録（任意）を、許可されていなければ 1 回だけ求めます。画面収録は終了コードに影響しません（[権限ガイド](/ja/guides/permissions#画面収録)）。オートメーションは、Chrome に初めて Apple Event を送るときまで求めません。`--foreground` でも、手前のプロセスで同じように権限を求めます。
+
+バックグラウンドの `start` は、生存報告が届いたあと、レコーダーの権限の確認が終わるまで 1 秒ごとに最大 20 秒読み直します。5 秒たつと、`--quiet` がなければ stderr に `Waiting for the recorder's permission check...` を 1 回だけ出します。
+
+- 必要な権限がすべて許可されていれば、ふつうの成功のメッセージを出します。条件が合えば、`capture.text_content` を記録するかを確認します。
+- 必要な権限が足りなければ、`doctor` と同じ付け方の案内を出して**終了コード 3** で終わります。
+- 20 秒たっても確認が終わらないときだけ、レコーダーが macOS の権限ダイアログへの返事を待っていると伝えます。ダイアログが出るまで少しかかることがあり、何も出ていなければ `zanei doctor --fix` を実行するよう案内します。レコーダーは動いているので**終了コード 0** で終わります。
+
+どの場合もレコーダーは動き続けます。権限を許可したら `zanei stop && zanei start` を実行し、`zanei doctor` で確かめてください。
+
+### 入力内容を記録するかの確認
+
+`config.toml` に `capture.text_content` が書かれていなければ、必要な権限がすべて許可されたと報告された最初の対話式のバックグラウンド `start` が、次のように確認します。
+
+```text
+Record typed text and clipboard contents too? They stay in the local store like everything else (48-hour retention), password fields are always excluded, and Chrome Incognito text is never captured. You can change this anytime: zanei config set capture.text_content <true|false>  [y/N]
+```
+
+確認するかどうかは、レコーダーが報告した権限だけで決めます。CLI のプロセスで権限を調べると、レコーダーの代わりにターミナルの権限を見てしまうためです。起動の前は、前回のレコーダーが保存した報告を使います。それで確認しなかったときは、レコーダーを起動して生存報告を待ち、今回の報告で決めます。
+
+`y` か `Y` のときだけ内容を記録します。Enter、それ以外の答え、EOF、読み取りのエラーは `false` を選びます。値は `config set` と同じ方法で保存し、ファイルのほかの部分はそのまま残します。そのあと `Text content will be recorded.` か `Text content stays off.` を出します。レコーダーを起動したあとに確認して `y` と答えたときは、`Restarting the recorder to apply text content capture...` を出して、stop と start でレコーダーを起動し直します。`false` は既定と同じなので起動し直しません。どちらの答えでもキーを書き込むので、確認は二度と出ません。
+
+答えたすぐあとに、`start` は content snapshot の案内を次のとおり出します。content snapshot を有効にするかは確認しません。
+
+```text
+Content snapshots (text shown in apps you choose) are a separate opt-in. Choose the apps first
+(zanei filter content-snapshot only-app add <APP>, or exclude-app), then enable it with
+zanei config set capture.content_snapshot true.
+```
+
+`capture.text_content` がすでに書かれていて確認を出さないときは、この案内も出しません。いつでも見られる案内は `status` の `CONTENT SNAPSHOT` の行です。
+
+次のときは確認しません。設定は決まらないまま残り、これまでどおりの有効化の案内を出します。
+
+- `--foreground`、`--quiet`、`--json` を付けた
+- stdin か stderr がターミナルでない
+- 権限が足りない、または権限の状態が分からない
+- キーがすでに `true` か `false` に書かれている
+
+### ストアの暗号鍵
+
+レコーダーは最初の起動でストアの暗号鍵を作り、「Zanei store key」としてログインキーチェーンに保存します。0.2.x 以前が書いた平文のストアがあれば、書き換えずに `store.sqlite.plaintext-<日時>` に名前を変え、新しく暗号化したストアを作ります。古いイベントは、保持期間を過ぎるまで新しいイベントと一緒に読めます（[FAQ](/ja/faq#アップグレード後データはどうなりますか)）。
+
+レコーダーはキーチェーンのダイアログを出しません。ログインキーチェーンがロックされていると、`start` は `store is locked: your login Keychain is locked; unlock it (for example by opening Keychain Access) and try again` で失敗します。
+
+### 一時停止した状態での起動
+
+`--paused` は、レコーダーのプロセスが動き出す前に一時停止をストアに書きます。そのため、起動してから [`pause`](#pause) するまでの間にイベントを記録してしまうことはありません。レコーダーはストアのロックを取る起動の処理でこの書き込みを読み、collector をどれも動かさずに立ち上がります。`--foreground` と一緒に使えます。ストア（と暗号鍵）がなければ作ります。
+
+一時停止しているかどうかは、ストアだけで決まります。`--paused` は launchd の登録には残りません。クラッシュのあと launchd が起動し直したレコーダーは、その時点のストアに従います。[`resume`](#resume) は `--paused` の一時停止もふつうに解除します。`--paused` は期限のない一時停止で、`pause` が作れる中でいちばん強いものです。そのため、ストアにすでにある一時停止を弱めることはありません。ほかのレコーダーがすでにストアを持っていると、`--paused` はそのレコーダーの一時停止の状態を変えずに**終了コード 1** で失敗します。
+
+### 二重起動と登録の表示
+
+1 つのストアを持てるレコーダーは 1 つだけです。同じストアに対して手前のレコーダーや launchd のレコーダーをもう 1 つ起動すると、終了コード 1 で終わり、いま持っているレコーダーの PID を表示します。
+
+バックグラウンドの起動に成功すると、Zanei を launchd のバックグラウンド項目として登録したと表示します。macOS の通知が出たり、**ログイン項目と機能拡張**に表示されたりするのは正常です。
 
 ### host への出来事
 
@@ -273,47 +328,11 @@ app が終了した）、`paused`、`excluded` のあとは通話は終わりで
 が失敗したときも出る）、理由は `transcript.stop` と同じです。その通話はそれ以後、確認も録音もしません。
 通話は recorder と一緒に終わります。
 
-recorder が生存を報告した後、バックグラウンド `start` は権限 snapshot が Pending の間、1 秒間隔で最大 20 秒再読み込みします。5 秒経過時点で、`--quiet` でなければ stderr に `Waiting for the recorder's permission check...` を 1 回だけ表示します。snapshot が確定した場合、必要権限がすべて granted なら通常の成功メッセージを表示し、条件を満たせば `capture.text_content` の opt-in を確認します。必要権限が不足していれば `doctor` と同じ付与手順を表示し、**終了コード 3** で終了します。20 秒後も snapshot が Pending の場合に限り、recorder が macOS の権限ダイアログへの応答を待っていると案内します。ダイアログの表示には時間がかかる場合があり、何も表示されていなければ `zanei doctor --fix` を実行するよう案内し、recorder は生存しているため **終了コード 0** で終了します。recorder は動作を継続します。権限を付与した後、`zanei stop && zanei start` を実行し、`zanei doctor` で確認してください。`--foreground` も同じ recorder 起動時の要求ロジックを前面プロセスで実行します。
-
-`config.toml` に `capture.text_content` が明示されていない場合、recorder が必要な権限をすべて granted と報告した最初の対話式バックグラウンド `start` は、次を確認します。
-
-```text
-Record typed text and clipboard contents too? They stay in the local store like everything else (48-hour retention), password fields are always excluded, and Chrome Incognito text is never captured. You can change this anytime: zanei config set capture.text_content <true|false>  [y/N]
-```
-
-bootstrap 前は、永続化された recorder の last-known 権限報告を使用します。この報告で確認しなかった場合、`start` は recorder を bootstrap して生存を待ち、今回の recorder 報告を確認します。この判定に CLI プロセスのローカル権限 probe は使用しません。ローカル probe は recorder ではなくターミナルの TCC identity を反映するためです。
-
-`y` または `Y` のみが内容記録を有効にし、Enter、その他の回答、EOF、読取エラーは `false` を選びます。Zanei は `config set` と同じ経路で明示値を保存してファイルのその他の内容を維持し、`Text content will be recorded.` または `Text content stays off.` を表示します。bootstrap 後に確認した場合、`y` ではさらに `Restarting the recorder to apply text content capture...` と表示し、canonical な stop→start 経路で再起動します。`false` の回答は recorder の既定のオフ動作を維持するため、再起動しません。どちらの回答でもキーを書き込むため、確認は繰り返しません。
-
-この質問に回答した直後、`start` は content snapshot の設定案内を次の英語どおりに表示します。content snapshot の y/N は確認しません。
-
-```text
-Content snapshots (text shown in apps you choose) are a separate opt-in. Choose the apps first
-(zanei filter content-snapshot only-app add <APP>, or exclude-app), then enable it with
-zanei config set capture.content_snapshot true.
-```
-
-`capture.text_content` がすでに明示済みで質問を表示しない場合、この案内も表示しません。恒常的な入口は `CONTENT SNAPSHOT` status 行です。
-
-`--foreground`、stdin または stderr が非 TTY、`--quiet`、`--json`、権限不足、権限状態を判定できない場合には確認しません。スキップした `start` は設定を未決定のままにして、従来の opt-in 案内を表示します。キーが明示的に `true` または `false` なら確認しません。
-
-recorder は初回起動時にストアの暗号化鍵を生成し、「Zanei store key」としてログインキーチェーンに保存します。0.2.x 以前が書いた平文のストアは書き換えません。recorder はそれを `store.sqlite.plaintext-<日時>` に名前変更し、新しい暗号化ストアを作成します。読み取りは、旧イベントが保持期間を外れるまで新旧両方を返します（[FAQ](/ja/faq#アップグレード後データはどうなりますか) を参照）。recorder はキーチェーンのダイアログを表示しないため、ログインキーチェーンがロックされていると `start` は `store is locked: your login Keychain is locked; unlock it (for example by opening Keychain Access) and try again` で失敗します。
-
-1 つのストアを所有できる recorder は 1 instance だけです。同じストアに対して foreground
-または launchd recorder を二重起動すると終了コード 1 となり、現在の owner PID を表示します。
-
-バックグラウンド起動に成功すると、Zanei が launchd のバックグラウンド項目として
-登録されたことを表示します。macOS の通知や **Login Items & Extensions** への表示は正常な挙動です。
-
 ## `stop`
 
-選択したストアを所有する recorder instance を停止します。launchd recorder は登録解除し、
-foreground recorder には `SIGTERM` を送ります。**破壊的操作ではありません**。データは保持されます。
-対象 recorder がなければ**終了コード 4**。
+選んだストアを持っているレコーダーを止めます。launchd のレコーダーは登録を外し、手前で動いているレコーダーには `SIGTERM` を送ります。データは消えません。止めるレコーダーがなければ**終了コード 4** です。
 
-停止は 2 段階の bounded wait を順番に行います。まず選択した store owner の消失を最大 10 秒待ち、
-launchd recorder の場合は続けて launchd 登録の除去をさらに最大 10 秒待ちます。どちらかが
-timeout した場合はエラーになります。
+止めるときは 2 段階で待ちます。まず、ストアを持っているレコーダーがいなくなるまで最大 10 秒待ちます。launchd のレコーダーなら、続けて launchd の登録が消えるまで最大 10 秒待ちます。どちらかで時間切れになるとエラーです。
 
 ```bash
 zanei stop
@@ -321,20 +340,18 @@ zanei stop
 
 ## `pause`
 
-デーモンを解除せず、記録だけを一時停止します。
+デーモンの登録はそのままで、記録だけを一時停止します。
 
 ```bash
-zanei pause --for 30m   # 30 分後に自動再開
-zanei pause             # resume まで無期限
+zanei pause --for 30m   # 30 分後に自動で再開
+zanei pause             # resume するまで止める
 ```
 
 | フラグ | 説明 |
 | --- | --- |
-| `--for <TIME>` | 停止期間。省略時は `resume` まで無期限 |
+| `--for <TIME>` | 止める時間。省くと `resume` するまで止める |
 
-`pause` と `resume` は動作中の recorder を必要とし、存在しなければ **終了コード 4** で終了します。
-停止した状態で recorder を起動するには [`start --paused`](#start) を使用し、recorder を起動せずに
-ストアの pause を知るには [`status --json`](#status) の `paused_persisted` を読みます。
+`pause` と `resume` は、動いているレコーダーが必要です。なければ**終了コード 4** で終わります。止めた状態でレコーダーを起動するには [`start --paused`](#start) を使います。レコーダーを起動せずに、ストアに一時停止が書かれているかを知るには、[`status --json`](#status) の `paused_persisted` を読みます。
 
 ## `resume`
 
@@ -346,14 +363,14 @@ zanei resume
 
 ## `status`
 
-デーモンの状態・捕捉設定・ストア統計を表示します。
+デーモンの状態、記録の設定、ストアの統計を表示します。
 
 ```bash
 zanei status
 zanei status --json
 ```
 
-人間向け出力は、有効な `TEXT CONTENT` と `CONTENT SNAPSHOT` に現在の app/site scope を表示し、無効な行には明示的な有効化 command を表示します。例は `TEXT CONTENT      on (apps: exclude 6, sites: exclude 0)` と `CONTENT SNAPSHOT   off (opt-in: zanei config set capture.content_snapshot true)` です。両方の privacy-sensitive な opt-in を JSON なしで確認できます。有効な `CONTENT SNAPSHOT` 行には文字認識フォールバックの状態も表示します。例：`CONTENT SNAPSHOT   on (apps: exclude 6, sites: exclude 0), ocr: off (Screen Recording not granted)`。
+人向けの出力では、`TEXT CONTENT` と `CONTENT SNAPSHOT` の行で、2 つの内容の記録の設定を JSON なしで確かめられます。有効なら記録するアプリとサイトの範囲を、無効なら有効にするコマンドを表示します。たとえば `TEXT CONTENT      on (apps: exclude 6, sites: exclude 0)` や `CONTENT SNAPSHOT   off (opt-in: zanei config set capture.content_snapshot true)` です。有効な `CONTENT SNAPSHOT` の行には、文字認識フォールバックの状態も出ます。たとえば `CONTENT SNAPSHOT   on (apps: exclude 6, sites: exclude 0), ocr: off (Screen Recording not granted)` です。
 
 ```json
 {
@@ -381,68 +398,71 @@ zanei status --json
 }
 ```
 
-JSON object は常に次の field を持ちます。`integer` は非負整数です。
+JSON には次のフィールドがいつも入ります。`integer` は 0 以上の整数です。表の「いまのレコーダー」は、ストアのロックを持っているレコーダーのことです。「生存報告」は、レコーダーが動いている間ストアに定期的に書く記録（heartbeat）です。
 
-| フィールド | JSON 型 | 意味と `null` 条件 |
+| フィールド | JSON 型 | 意味と `null` になる条件 |
 | --- | --- | --- |
-| `state` | string | store lock に owner がいれば `running`、いなければ `stopped`。検査失敗時は `store_missing` / `store_unavailable` / `store_corrupt` / `store_locked`（ストアは暗号化されているが鍵で開けない。理由は `degraded.store`）。null にならない |
-| `running` | boolean | lock owner の有無。`store_*` state でも null にならない |
-| `paused` | boolean \| null | 現在記録が停止しているか。store を読める場合、lock owner が存在し、その heartbeat が fresh で pause request が有効な場合だけ true。stale・future・missing heartbeat および読める stopped store は false。database 内容を読めない場合は null |
-| `paused_persisted` | boolean \| null | recorder の動作有無にかかわらず、store が有効な pause request を保持しているか。次にこの store を開く recorder が起動する状態を表す。期限切れの時限 pause は false。database 内容を読めない場合は null |
-| `since` | string \| null | 現在の owner の RFC3339 起動 timestamp。owner がなければ null |
-| `instance` | string \| null | PID と起動 timestamp からなる現在の owner identity。owner がなければ null |
-| `mode` | `"foreground"` \| `"launchd"` \| null | 現在の owner の lifecycle mode。owner がなければ null |
-| `uptime_s` | integer \| null | 現在の owner の起動後秒数。owner がなければ null |
-| `events_captured` | integer \| null | 永続化済みの累積捕捉数。database 内容を読めない場合は null |
-| `events_dropped` | integer \| null | backpressure・queue full・切断等で実際に失われた配送 loss の永続化済み累計。帰属不能で記録対象外の入力と crash / `SIGKILL` 時の未 flush loss は含まない。database 内容を読めない場合は null |
-| `collector_failures` | `object<string, integer>` \| null | collector ごとの永続化済み累積失敗数。空 object は記録済み失敗なし。database 内容を読めない場合は null |
-| `last_event_ts` | string \| null | 最新 event の RFC3339 timestamp。event がない場合、または database 内容を読めない場合は null |
-| `heartbeat_freshness` | `"fresh"` \| `"stale"` \| `"future"` \| `"missing"` \| null | store を読める場合、heartbeat の経過秒数の整数部が 0〜15（両端を含む）なら `fresh`、15 より大きければ `stale`、timestamp が時計より未来なら `future`、未記録なら `missing`。database 内容を読めない場合だけ null |
-| `heartbeat_age_s` | integer \| null | heartbeat の経過秒。未来 timestamp は 0 に切り上げる。heartbeat 未記録または database 内容を読めない場合は null |
-| `last_event_age_s` | integer \| null | 最新 event の経過秒。未来 timestamp は 0 に切り上げる。event がない場合または database 内容を読めない場合は null |
-| `store_write_state` | `"healthy"` \| `"suspected_unavailable"` \| `"heartbeat_stale"` \| `"stopped"` \| null | `healthy` には lock owner とそれに一致する fresh heartbeat が必要。owner なしは `stopped`。owner/heartbeat 不一致、または一致する非 fresh heartbeat かつそれより新しい event がない場合は `suspected_unavailable`。残る owner 一致・非 fresh・新しい event ありの場合は `heartbeat_stale`。database 内容を読めない場合は null |
-| `degraded` | `object<string, string>` | 永続化済み instance が現在の owner に一致するときだけ現在の component/reason map、それ以外は空。store 検査失敗は `store` key で報告。null にならない |
-| `store.path` | string | 選択した store path。null にならない |
-| `store.size_bytes` | integer \| null | file metadata を取得できる場合の byte 数。取得不能または file 不在なら null |
-| `store.retention_hours` | integer \| null | store を読める場合、owner に一致する heartbeat が fresh なら recorder の active 値、それ以外は現在の設定値。database 内容を読めない場合は null |
-| `store.oldest_event_ts` | string \| null | 保持中の最古 event timestamp。event がない場合または database 内容を読めない場合は null |
-| `store.encryption` | `"sqlcipher"` \| `"plaintext"` \| null | 暗号化されたストアは `sqlcipher`。暗号化以前に書かれたストアは `plaintext` で、recorder が次回起動時に退避する。ストアがない、または読めない場合は null |
-| `store.retired_plaintext` | string[] | 暗号化へのアップグレード時に退避した平文ストアのうち、読み取りがまだ含めているもの（古い順）。保持期間を外れると空になります。人間向け出力では `PREVIOUS STORE` 行として表示。読めないものはスキップし `degraded.retired_store` に報告します |
-| `capture.sources` | `string[]` | 現在の設定の source。null にならない |
-| `capture.text_content` | boolean | 現在の設定の text-content opt-in。null にならない |
-| `capture.content_snapshot` | boolean | 現在の設定の frontmost-window content-snapshot opt-in。`capture.sources` から独立し、null にならない |
-| `capture.ocr` | `"on"` \| `"off"` \| `"unavailable"` \| null | 現在の owner と instance が一致する fresh heartbeat が報告する文字認識フォールバックの状態。macOS 14 以降で画面収録が許可されていれば `on`、未許可なら `off`、recorder が `capture_screen` を unavailable と報告した場合（macOS 14 未満）は `unavailable`。`capture.content_snapshot` が false の場合、またはそうした heartbeat がない場合を含め recorder が状態を報告していない場合は null。`permissions_ok` と `degraded` には含めない |
+| `state` | string | いまのレコーダーがいれば `running`、いなければ `stopped`。ストアを調べられないときは `store_missing`、`store_unavailable`、`store_corrupt`、`store_locked`（ストアは暗号化されているが鍵で開けない。理由は `degraded.store`）のどれか。null にならない |
+| `running` | boolean | いまのレコーダーがいるか。`store_*` の状態でも null にならない |
+| `paused` | boolean \| null | いま記録が止まっているか。ストアを読めるときは、いまのレコーダーがいて、その生存報告が新しく、一時停止が有効なときだけ true。生存報告が古い・未来の時刻・ないとき、およびレコーダーがいないときは false。データベースの中身を読めないときは null |
+| `paused_persisted` | boolean \| null | レコーダーが動いているかに関係なく、ストアに有効な一時停止が書かれているか。次にこのストアを開くレコーダーが、止まった状態で起動するかを表す。期限の過ぎた時限の一時停止は false。データベースの中身を読めないときは null |
+| `since` | string \| null | いまのレコーダーが起動した時刻（RFC3339）。いなければ null |
+| `instance` | string \| null | いまのレコーダーの識別子。PID と起動時刻からなる。いなければ null |
+| `mode` | `"foreground"` \| `"launchd"` \| null | いまのレコーダーの動かし方。いなければ null |
+| `uptime_s` | integer \| null | いまのレコーダーが起動してからの秒数。いなければ null |
+| `events_captured` | integer \| null | 記録したイベントの累計。データベースの中身を読めないときは null |
+| `events_dropped` | integer \| null | 記録するはずだったのに、詰まり、キューのあふれ、接続の切断などで実際に失われたイベントの累計。アプリに結びつけられず記録の対象にならない入力と、クラッシュや `SIGKILL` で書き出せずに失われた分は含まない。データベースの中身を読めないときは null |
+| `collector_failures` | `object<string, integer>` \| null | collector ごとの失敗回数の累計。空なら失敗の記録はない。データベースの中身を読めないときは null |
+| `last_event_ts` | string \| null | 最後のイベントの時刻（RFC3339）。イベントがないとき、またはデータベースの中身を読めないときは null |
+| `heartbeat_freshness` | `"fresh"` \| `"stale"` \| `"future"` \| `"missing"` \| null | 生存報告からの経過秒数（整数部）が 0〜15 なら `fresh`（このページでいう「新しい」）、15 より大きければ `stale`、時刻が時計より未来なら `future`、まだ書かれていなければ `missing`。データベースの中身を読めないときだけ null |
+| `heartbeat_age_s` | integer \| null | 生存報告からの経過秒数。未来の時刻なら 0。生存報告がないとき、またはデータベースの中身を読めないときは null |
+| `last_event_age_s` | integer \| null | 最後のイベントからの経過秒数。未来の時刻なら 0。イベントがないとき、またはデータベースの中身を読めないときは null |
+| `store_write_state` | `"healthy"` \| `"suspected_unavailable"` \| `"heartbeat_stale"` \| `"stopped"` \| null | `healthy` は、いまのレコーダーがいて、その生存報告が新しいとき。レコーダーがいなければ `stopped`。生存報告が別のレコーダーのものか、同じレコーダーの古い生存報告でそれより新しいイベントがなければ `suspected_unavailable`。同じレコーダーの古い生存報告で、それより新しいイベントがあれば `heartbeat_stale`。データベースの中身を読めないときは null |
+| `degraded` | `object<string, string>` | いまの不調を、部品の名前と理由の組で並べたもの。保存された状態がいまのレコーダーのものでなければ空。ストアを調べられないときは `store` に理由が入る。null にならない |
+| `store.path` | string | 選んだストアのパス。null にならない |
+| `store.size_bytes` | integer \| null | ファイルの大きさ（バイト）。調べられない、またはファイルがないときは null |
+| `store.retention_hours` | integer \| null | ストアを読めるとき、いまのレコーダーの生存報告が新しければレコーダーが使っている値、そうでなければ今の設定の値。データベースの中身を読めないときは null |
+| `store.oldest_event_ts` | string \| null | 残っている中でいちばん古いイベントの時刻。イベントがないとき、またはデータベースの中身を読めないときは null |
+| `store.encryption` | `"sqlcipher"` \| `"plaintext"` \| null | 暗号化されたストアは `sqlcipher`。暗号化より前に書かれたストアは `plaintext` で、次の起動でレコーダーが脇に移す。ストアがない、または読めないときは null |
+| `store.retired_plaintext` | string[] | 暗号化へのアップグレードで脇に移した平文のストアのうち、まだ読み出しに含めているもの（古い順）。保持期間を過ぎると空になる。読めないものは飛ばし、`degraded.retired_store` に報告する |
+| `capture.sources` | `string[]` | 今の設定の記録の種類。null にならない |
+| `capture.text_content` | boolean | 今の設定で入力内容を記録するか。null にならない |
+| `capture.content_snapshot` | boolean | 今の設定で前面のウィンドウの content snapshot を記録するか。`capture.sources` とは別に決まる。null にならない |
+| `capture.ocr` | `"on"` \| `"off"` \| `"unavailable"` \| null | いまのレコーダーの新しい生存報告にある、文字認識フォールバックの状態。macOS 14 以降で画面収録が許可されていれば `on`、未許可なら `off`、レコーダーが `capture_screen` を `unavailable` と報告したら（macOS 14 より前）`unavailable`。`capture.content_snapshot` が false のとき、およびそうした生存報告がないなどでレコーダーが報告していないときは null。`permissions_ok` と `degraded` には入らない |
 | `meeting` | object \| null | 現在の owner と instance が一致する fresh heartbeat が報告した通話の文字起こしの状態。それ以外と、その recorder が報告しないときは null。`availability` は `"available"`、`microphone`・`audio_capture`・`speech_model` を並べた `{"action_required": [...]}`（[`meeting prepare`](#meeting) で解消）、または `os_too_old`・`no_apple_silicon`・`locale_unsupported`・`source_off`・`helper_unavailable`（`zanei-meeting` の helper が recorder の隣にない、または状態を返さない）のどれかを持つ `{"unavailable": <理由>}`。`state` は `"idle"`、`{"awaiting_consent": {call_id, app, expires_at}}`、`{"recording": {call_id, app, started_at}}` のどれかで、`app` は `{name, bundle_id}`。`permissions_ok` には含めない |
-| `permissions_ok` | boolean | 現在の owner と instance が一致する fresh heartbeat の permission snapshot があればその値。snapshot がない場合、または heartbeat が stale・future・missing な場合はローカル probe。null にならない |
+| `permissions_ok` | boolean | いまのレコーダーの新しい生存報告に権限の結果があれば、その値。結果がないとき、または生存報告が古い・未来の時刻・ないときは、CLI が自分のプロセスで調べた結果。null にならない |
 
-人間向け出力は `--format` で選ぶ table ではなく、次の固定行です。
+人向けの出力は、`--format` で選ぶ表とは別の、決まった行です。
 
 | 行 | 値 |
 | --- | --- |
 | `STATE` | `state` |
-| `PAUSED` | `paused`。null は `-` |
-| `STORED PAUSE` | `paused_persisted`。null は `-` |
-| `SINCE` | `since`。null は `-` |
-| `INSTANCE` | `instance`。null は `-` |
-| `MODE` | `mode`。null は `-` |
-| `EVENTS CAPTURED` | `events_captured`。null は `-` |
-| `EVENTS DROPPED` | `events_dropped`。null は `-` |
-| `LAST EVENT` | `last_event_ts`。null は `-` |
-| `HEARTBEAT` | freshness と、age があれば `(<N>s old)`。freshness が null なら `-` |
-| `STORE WRITES` | `store_write_state`。null は `-` |
-| `STORE` | `store.path`。`store.encryption` が null でなければ ` (encrypted)` または ` (plaintext; the recorder encrypts it on its next start)` が続く |
-| `TEXT CONTENT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N)` または `off (opt-in: zanei config set capture.text_content true)` |
-| `CONTENT SNAPSHOT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N), ocr: <state>` または `off (opt-in: zanei config set capture.content_snapshot true)`。`<state>` は `on`、`off (Screen Recording not granted)`、`unavailable (macOS 14+)`、`capture.ocr` が null なら `unknown` |
+| `PAUSED` | `paused`。null なら `-` |
+| `STORED PAUSE` | `paused_persisted`。null なら `-` |
+| `SINCE` | `since`。null なら `-` |
+| `INSTANCE` | `instance`。null なら `-` |
+| `MODE` | `mode`。null なら `-` |
+| `EVENTS CAPTURED` | `events_captured`。null なら `-` |
+| `EVENTS DROPPED` | `events_dropped`。null なら `-` |
+| `LAST EVENT` | `last_event_ts`。null なら `-` |
+| `HEARTBEAT` | `heartbeat_freshness` と、経過秒数があれば `(<N>s old)`。`heartbeat_freshness` が null なら `-` |
+| `STORE WRITES` | `store_write_state`。null なら `-` |
+| `STORE` | `store.path`。`store.encryption` が null でなければ、続けて ` (encrypted)` か ` (plaintext; the recorder encrypts it on its next start)` |
+| `PREVIOUS STORE` | `store.retired_plaintext` の 1 つごとに 1 行。続けて ` (plaintext; read until it ages out of retention)` |
+| `TEXT CONTENT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N)` か `off (opt-in: zanei config set capture.text_content true)` |
+| `CONTENT SNAPSHOT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N), ocr: <state>` か `off (opt-in: zanei config set capture.content_snapshot true)`。`<state>` は `on`、`off (Screen Recording not granted)`、`unavailable (macOS 14+)`、`capture.ocr` が null なら `unknown` |
 | `MEETING` | `meeting` の `<availability>, <state>`。null のときは `-` |
-| `PERMISSIONS OK` | `true` または `false` |
-| `COLLECTOR FAILURES` | 空 map は `none`。store を読み取れない場合は `-`。それ以外は各 entry の indented `component: count` 行が続く |
-| `DEGRADED` | 空 map は `false`。それ以外は `true` と、各 entry の indented `component: reason` 行 |
+| `PERMISSIONS OK` | `true` か `false` |
+| `COLLECTOR FAILURES` | 空なら `none`。ストアを読めなければ `-`。それ以外は、続けて 1 つごとに字下げした `component: count` の行 |
+| `DEGRADED` | 空なら `false`。それ以外は `true` と、続けて 1 つごとに字下げした `component: reason` の行 |
 
-この human 出力表にない JSON field は human mode では表示されません。
+この表にない JSON のフィールドは、人向けの出力には出ません。
 
-終了コードは `running` が 0、`stopped` が 4、すべての `store_*` state が 1 です。
+終了コードは、`running` なら 0、`stopped` なら 4、`store_*` の状態ならすべて 1 です。
 
-`store_corrupt` の場合は、破損ファイルを保持したまま新しい store を作成します。
+### ストアが壊れた・開けないとき
+
+`store_corrupt` のときは、壊れたファイルを残したまま新しいストアを作ります。
 
 ```bash
 zanei stop
@@ -450,9 +470,11 @@ mv ~/.local/state/zanei/store.sqlite ~/.local/state/zanei/store.sqlite.corrupt
 zanei start
 ```
 
-既定値以外を設定している場合は、その store path に読み替えてください。退避したファイルは調査用に残り、新しい store は空です。
+既定以外のストアを使っているなら、そのパスに置き換えてください。移したファイルは調べるために残り、新しいストアは空から始まります。
 
-鍵がない、または一致しない `store_locked` も同じ手順で復旧します。新しい store は既存の鍵で作成され、鍵がなければ新しい鍵を生成します。鍵を失って消えるデータは、最大でも保持期間（既定 48 時間）分です。`degraded.store` がログインキーチェーンのロックを示す場合は、store を退避せず、ロック解除してから再試行してください。recorder はキーチェーンのダイアログを表示しないため、キーチェーンがロックされている間は `zanei start` が失敗します。`zanei status` と `zanei query` は macOS のロック解除ダイアログを表示することがあります。鍵の状態は `zanei doctor` が報告します。
+鍵がない、または合わないための `store_locked` も、同じ手順で直します。新しいストアは今ある鍵で作り、鍵がなければ新しい鍵を作ります。鍵を失ったときに消えるデータは、多くても保持期間（既定は 48 時間）の分です。
+
+`degraded.store` がログインキーチェーンのロックを示しているときは、ストアを移さずに、キーチェーンのロックを解除してからやり直してください。レコーダーはキーチェーンのダイアログを出さないので、ロックされている間は `zanei start` が失敗します。`zanei status` と `zanei query` は、macOS のロック解除のダイアログを出すことがあります。鍵の状態は `zanei doctor` で分かります。
 
 ## `meeting`
 
@@ -466,26 +488,28 @@ zanei meeting prepare            # マイクとシステムオーディオの権
 
 `CALL_ID` は recorder が [`status --json`](#status)（`meeting.state`）と `transcript.*` event で示す `call_id` で、`call_` に ULID が続きます。それ以外は使用法エラー（code 2）です。コマンドは recorder への要求を積むだけで、recorder は 1 秒ほどで読みます。積んだ時点で code 0 で終わり、結果は待ちません。結果は `status` に出ます。`record` が通るのは、通話が続いていて文字起こしをしていないときだけです。`pause` と同じく recorder が動いている必要があり、ないときは何も積まずに **code 4** で終わります。
 
-[`--host-events`](#host-への出来事) なしでは、`zanei-meeting` の helper が自分の窓で確認を出します。`prepare` は権限の確認を 1 回出して言語のモデルを取得し、そのあと `status` に新しい availability が出ます。recorder が終わるとき（signal、`zanei stop`、親が stdin を閉じたとき）、文字起こしは helper の最後の文を受け取ってから理由 `shutdown` の `transcript.stop` で終わります。recorder が閉じられなかったものは、次の起動で理由 `interrupted` で閉じます。
+[`--host-events`](#host-への出来事) なしでは、`zanei-meeting` の helper が自分のウィンドウで確認を出します。`prepare` は権限の確認を 1 回出して言語のモデルを取得し、そのあと `status` に新しい availability が出ます。recorder が終わるとき（signal、`zanei stop`、親が stdin を閉じたとき）、文字起こしは helper の最後の文を受け取ってから理由 `shutdown` の `transcript.stop` で終わります。recorder が閉じられなかったものは、次の起動で理由 `interrupted` で閉じます。
 
 ## `record`
 
-デーモン化せず、生イベントを NDJSON で stdout（またはファイル）へストリームします。パイプ実験・検証用です。常用の記録は [`start`](#start) を使ってください。
+デーモンにせず、生のイベントを NDJSON で標準出力（またはファイル）に流します。パイプで試すときや確かめるとき用です。ふだんの記録には [`start`](#start) を使ってください。
 
 ```bash
-zanei record --stream                 # NDJSON を stdout へ
+zanei record --stream                 # NDJSON を標準出力へ
 zanei record --out events.jsonl       # ファイルへ
 ```
 
 | フラグ | 説明 |
 | --- | --- |
-| `--stream` | 発生順に stdout へストリーム |
-| `--out <FILE>` | ファイルへ書き出し |
+| `--stream` | 起きた順に標準出力へ流す |
+| `--out <FILE>` | ファイルへ書く |
 | `--format jsonl` | 出力形式（NDJSON） |
+
+`--stream` と `--out` は、どちらか 1 つが必要です。
 
 ## `query`
 
-条件に合う生イベントを取り出します。構造化された機械可読出力。
+条件に合う生のイベントを、機械が読む形で取り出します。
 
 ```bash
 zanei query --since 15m --types browser.navigate,app.activate
@@ -494,19 +518,19 @@ zanei query --since 2h --app Safari --format json --limit 500
 
 | フラグ | 説明 |
 | --- | --- |
-| `--since` / `--until` | 対象範囲（既定 `--since 15m`） |
-| `--types <TYPE,...>` | イベント型フィルタ（カンマ区切り。`browser.*` 可） |
-| `--app <NAME>` / `--bundle-id <ID>` | アプリ名 / バンドル ID で絞り込み |
-| `--limit <N>` | 最大件数（既定 500） |
+| `--since` / `--until` | 対象の範囲（既定は `--since 15m`） |
+| `--types <TYPE,...>` | イベント型で絞る（カンマ区切り。`browser.*` も使える） |
+| `--app <NAME>` / `--bundle-id <ID>` | アプリ名 / bundle ID で絞る |
+| `--limit <N>` | 最大の件数（既定は 500） |
 | `--format` | `jsonl`（既定）/ `json` / `table` |
 
-これらは query-time フィルタで、読み出しを絞るだけです。記録対象には影響しません（[フィルタ](/ja/guides/filters)参照）。
+これらは読み出す結果を絞るだけで、何を記録するかは変えません（[フィルタ](/ja/guides/filters)を参照）。
 
-`--types` を省略すると `content.*` を除外します。snapshot 本文を読むときは `--types content.snapshot` または `--types content.*` を明示します。他の family と併記できます。`--format json` は event object の array のままです。store に未知の event type があれば skip し、件数を stderr に warning として出します。global `--quiet` で抑止できます。
+`--types` を省くと、`content.*` は返しません。snapshot の本文を読むときは `--types content.snapshot` か `--types content.*` を指定します。ほかの種類と一緒に並べて書けます。`--format json` の結果はイベントの配列です。この版が知らないイベント型がストアにあれば、その行は飛ばし、件数を stderr に警告として出します。警告はグローバルの `--quiet` で消せます。
 
 ## `timeline`
 
-生イベントをセッション分割・重複除去・coalesce し、token budget 内に収めた LLM 向け要約を返します。agent が最もよく呼ぶコマンドです。
+生のイベントをセッションに分け、重複をまとめ、トークン数の上限に収めた要約を返します。エージェントがいちばんよく使うコマンドです。
 
 ```bash
 zanei timeline --since 1h --format md --token-budget 4000
@@ -515,12 +539,12 @@ zanei timeline --since 30m --format json --granularity fine
 
 | フラグ | 説明 |
 | --- | --- |
-| `--since` / `--until` | 対象範囲（既定 `--since 1h`） |
-| `--format` | `md`（既定、LLM-ready Markdown）/ `json`（構造化） |
-| `--token-budget <N>` | 概算トークン上限（既定 4000、下限 34）。超過分は粒度を粗くして収める |
-| `--granularity` | `coarse`（既定、セッション単位）/ `fine`（操作単位まで） |
+| `--since` / `--until` | 対象の範囲（既定は `--since 1h`） |
+| `--format` | `md`（既定。Markdown）/ `json`（構造化） |
+| `--token-budget <N>` | おおよそのトークン数の上限（既定は 4000、最小は 34）。収まらなければ、まとめ方を粗くする |
+| `--granularity` | `coarse`（既定。セッションごと）/ `fine`（操作ごと） |
 
-既定の `--format md` 出力の抜粋です。activity の固定句と header は次のとおり出力されます。
+既定の `--format md` の出力の一部です。見出しと行動を表す決まった文言は、このとおりに出ます。
 
 ```md
 # Zanei timeline
@@ -537,14 +561,15 @@ Title: Reviewing PR #42
 Content snapshots: 3
 ```
 
-`--format json` では同じ session を `range`・`token_estimate`・`truncated`・`skipped_unknown_types`・`sessions` で表し、activity には同じ固定句を使います。各 JSON session は 0 を含めて `content_snapshots` を常に持ちます。Markdown は snapshot 件数が 0 でないときだけ activity の後に `Content snapshots: N` を表示し、本文は inline しません。JSON session は `event_ids_truncated` を
-常に含み、token budget が許す場合は最大 100 件の `event_ids` も含みます。`event_ids` は
-session を削除する前に省略されることがあります。
-snapshot だけの範囲や最初の通常 event より前の snapshot でも、metadata に基づく空の activity・event list を持つ session を出力します。
+`--format json` では、同じ内容を `range`、`token_estimate`、`truncated`、`skipped_unknown_types`、`sessions` で表し、行動には同じ文言を使います。
+
+- JSON の各セッションには、0 でも `content_snapshots` が入ります。Markdown では件数が 0 でないときだけ、行動の後に `Content snapshots: N` を出します。snapshot の本文はどちらにも入りません。
+- JSON の各セッションには `event_ids_truncated` がいつも入り、トークン数に余裕があれば最大 100 件の `event_ids` も入ります。上限に収まらないときは、セッションを削る前に `event_ids` を省きます。
+- snapshot しかない範囲や、最初のふつうのイベントより前の snapshot でも、行動とイベントの一覧が空のセッションを出します。
 
 ## `export`
 
-範囲内の全生イベントをダンプします（バックアップ / 外部処理用）。
+範囲内の生のイベントを、すべて書き出します（バックアップや外部での処理用）。
 
 ```bash
 zanei export --since 24h --format jsonl --out dump.jsonl
@@ -554,23 +579,29 @@ zanei export --since 24h --types app.*,window.*,ui.*,input.*,browser.*,clipboard
 
 | フラグ | 説明 |
 | --- | --- |
-| `--since` / `--until` | 対象範囲（既定 `--since 24h`） |
-| `--types <TYPE,...>` | 任意の event-type filter。`jsonl` / `json` / `sqlite` すべてに適用 |
-| `--format` | `jsonl` / `json` / `sqlite` |
-| `--out <FILE>` | 出力ファイル。`--format sqlite` では必須 |
+| `--since` / `--until` | 対象の範囲（既定は `--since 24h`） |
+| `--types <TYPE,...>` | イベント型で絞る（任意）。`jsonl`、`json`、`sqlite` のどれにも効く |
+| `--format` | `jsonl`（既定）/ `json` / `sqlite` |
+| `--out <FILE>` | 出力するファイル。`--format sqlite` では必須 |
 
-`export` は全形式で既定ですべての event type を含み、`content.snapshot` も含みます。`query` と異なり、`--types` 省略時に content を隠しません。`--format json` は event object の array のままです。JSON / JSONL export は未知の event type を skip し、`--quiet` でなければ件数を stderr に warning として出します。
+`export` は、どの形式でも既定ですべてのイベント型を書き出し、`content.snapshot` も含みます。`query` と違い、`--types` を省いても内容を隠しません。`--format json` の結果はイベントの配列です。JSON と JSONL では、この版が知らないイベント型を飛ばし、`--quiet` がなければ件数を stderr に警告として出します。
 
-`--format sqlite` は、稼働中のストアと同じテーブル（`events`・`daemon_state`・`daemon_capabilities`・`meta`）を持つ平文の SQLite スナップショットを、指定範囲について書き出します。保持期間は他の読み取りと同様に適用されます。SQLite export は対象 row を decode せず copy するため、未知 type も skip せず copy します。`--out` は必須で、省略すると使用法エラー（code 2）です。ファイルは所有者のみ読み書き可（mode 0600）で作成され、上書きはしません。既存のパスを指定すると code 1 で失敗し、`snapshot file already exists at PATH; choose another --out path` を表示します。成功時は `Wrote a plaintext SQLite snapshot with N events to PATH` を表示します（`--quiet` で抑制）。snapshot は暗号化されず、`content.*` が対象なら本文を平文で含みます。機微な JSONL export と同様に扱い、共有・外部処理に必要な family だけを `--types` で選んでください。`sqlite3`、DB Browser for SQLite、各言語の SQLite バインディング、および `zanei query --store snapshot.sqlite` で開けます。
+`--format sqlite` は、指定した範囲を平文の SQLite ファイルに書き出します。テーブルの作りは今のストアと同じで、写すのは `events` テーブルの行だけです。保持期間は、ほかの読み出しと同じく効きます。行は中身を読まずにそのまま写すので、知らないイベント型も飛ばさずに写します。
+
+- `--out` は必須です。省くと使い方の誤り（終了コード 2）です。
+- ファイルは持ち主だけが読み書きできる形（モード 0600）で作ります。上書きはしません。すでにあるパスを指定すると終了コード 1 で失敗し、`snapshot file already exists at PATH; choose another --out path` を出します。
+- 成功すると `Wrote a plaintext SQLite snapshot with N events to PATH` を出します（`--quiet` で消せます）。
+
+このファイルは暗号化されていません。`content.*` を含めれば、本文も平文で入ります。内容の入った JSONL と同じように扱い、共有や外部での処理には、必要な種類だけを `--types` で選んでください。`sqlite3`、DB Browser for SQLite、各言語の SQLite ライブラリ、`zanei query --store snapshot.sqlite` で開けます。
 
 ## `purge`
 
-保持期間による自動 purge とは別に、手動で削除します。**破壊的操作**です。
+保持期間による自動の削除とは別に、手で削除します。**元に戻せません。**
 
 ```bash
 zanei purge --before 24h   # 24 時間より古いイベントを削除
-zanei purge --all          # 全削除（確認プロンプトあり。--quiet で抑制）
-zanei purge --types '*'    # これも全削除（--all と同じ確認）
+zanei purge --all          # すべて削除（確認あり。--quiet で確認を省く）
+zanei purge --types '*'    # これもすべて削除（--all と同じ確認）
 zanei purge --types content.* --before 24h
 zanei purge --types content.* --app Slack
 zanei purge --types content.* --bundle-id com.tinyspeck.slackmacgap
@@ -578,16 +609,18 @@ zanei purge --types content.* --bundle-id com.tinyspeck.slackmacgap
 
 | フラグ | 説明 |
 | --- | --- |
-| `--before <TIME>` | これより古いイベントを削除 |
-| `--types <TYPE,...>` | 一致する event type だけ削除。wildcard 可。scope のない `'*'` は `--all` と同じ確認あり |
-| `--app <NAME>` / `--bundle-id <ID>` | 一致する app の event だけ削除。相互排他 |
-| `--all` | 全削除（確認プロンプトあり） |
+| `--before <TIME>` | これより古いイベントを削除する |
+| `--types <TYPE,...>` | 合うイベント型だけを削除する。ワイルドカードを使える。ほかの条件のない `'*'` は `--all` と同じ確認がある |
+| `--app <NAME>` / `--bundle-id <ID>` | 合うアプリのイベントだけを削除する。`--types` が必要で、2 つは同時に使えない |
+| `--all` | すべて削除する（確認あり）。ほかのフラグと同時に使えない |
 
-`--types` は `--before` と app selector 1 つを組み合わせられます。後から app を除外したとき、その app の snapshot だけを削除できます。scope のない `--types '*'` は全件選択なので、`--quiet` を指定しない限り `--all` と同じ確認が必要です。`content.*` のような狭い type pattern では確認しません。この削除は不可逆で dry-run はありません。command は適用 scope と削除件数を報告します。store が存在しない場合、`purge` は `Purged 0 events` を表示し、store を作成しません。暗号化への upgrade 時に退避した平文 store も対象で、scoped option は一致 row を削除し、`--all` は file ごと削除します。
+`--types` は `--before` と、アプリの指定 1 つと組み合わせられます。たとえば、あとから除外したアプリの snapshot だけを消せます。ほかの条件のない `--types '*'` はすべてを選ぶので、`--quiet` がなければ `--all` と同じ確認を求めます。`content.*` のように絞った指定では確認しません。試しに数えるだけの実行はありません。コマンドは、どの範囲を何件削除したかを表示します。
+
+ストアがなければ、`purge` は `Purged 0 events` を出し、ストアを作りません。暗号化へのアップグレードで脇に移した平文のストアも対象です。条件付きの削除では合う行を消し、`--all` ではファイルごと消します。
 
 ## `apps`
 
-filter で選べる app を installed app・running app・store に残る `app.activate` event から一覧します。
+フィルタで選べるアプリを、インストール済みのアプリ、動いているアプリ、ストアに残る `app.activate` から一覧します。
 
 ```bash
 zanei apps
@@ -595,13 +628,13 @@ zanei apps slack
 zanei apps slack --json
 ```
 
-任意の `QUERY` は name または bundle ID の大文字小文字を無視した部分一致です。table は `NAME`・`BUNDLE ID`・`SOURCES`（`installed` / `running` / `recent`）・`LAST USED` を表示します。recent、その他の running、installed の順です。該当なしも code 0 で、stderr に `No apps match "QUERY".` を表示します。TCC 権限は不要で、daemon 停止中も動きます。
+`QUERY` を付けると、名前か bundle ID に、大文字と小文字を区別せずにその文字列を含むものだけを出します。表の列は `NAME`、`BUNDLE ID`、`SOURCES`（`installed` / `running` / `recent`）、`LAST USED` です。最近使った順に並べ、次にほかの動いているアプリ、最後にインストール済みのアプリです。何も合わなくても終了コード 0 で、stderr に `No apps match "QUERY".` を出します。TCC 権限は要らず、デーモンが止まっていても使えます。
 
-`--json` は同じ順序で `{ "apps": [{ "name", "bundle_id", "path", "installed", "running", "last_used" }], "recent_unavailable": null, "installed_unreadable": 0 }` を返します。store が不在または開けない場合も installed / running app は残り、`recent_unavailable` に理由が入ります。`Info.plist` がない、読めない、または不正な app bundle は読み飛ばし、その件数を `installed_unreadable` に返します。0 より大きい場合は stderr に `warning: N app bundles could not be read` も表示します。
+`--json` は同じ順で `{ "apps": [{ "name", "bundle_id", "path", "installed", "running", "last_used" }], "recent_unavailable": null, "installed_unreadable": 0 }` を返します。ストアがない、または開けないときも、インストール済みと動いているアプリは出し、`recent_unavailable` に理由を入れます。`Info.plist` がない、読めない、形が正しくないアプリは飛ばし、その数を `installed_unreadable` に入れます。1 つ以上あれば、stderr に `warning: N app bundles could not be read` も出します。
 
 ## `filter`
 
-3 つの capture-time scope を管理します：全 event の `[filter]`、入力・clipboard 本文の `[filter.text_content]`、snapshot event の `[filter.content_snapshot]`。コマンドの形は `zanei filter [<scope>] <list> add|remove [VALUE]` で、`<scope>` は省略・`text-content`・`content-snapshot` のいずれかです。
+記録するときに効くフィルタを、3 つの範囲で管理します。すべてのイベントに効く `[filter]`、入力とクリップボードの本文に効く `[filter.text_content]`、snapshot に効く `[filter.content_snapshot]` です。コマンドの形は `zanei filter [<scope>] <list> add|remove [VALUE]` で、`<scope>` は省く（`[filter]`）、`text-content`、`content-snapshot` のどれかです。
 
 ```bash
 zanei filter show
@@ -612,58 +645,52 @@ zanei filter content-snapshot exclude-site add mail.google.com
 zanei filter content-snapshot exclude-app add FutureApp --unverified
 ```
 
-| list | config suffix | 意味 |
+| リスト | 設定のキーの末尾 | 意味 |
 | --- | --- | --- |
-| `exclude-app` | `exclude_apps` | 指定 app を除外。exclude / only mode の両方で有効 |
-| `only-app` | `include_only_apps` | 非空なら指定 app だけを含める |
-| `exclude-site` | `exclude_websites` | 指定 Chrome/Safari URL host を除外。両 mode で有効 |
-| `only-site` | `include_only_websites` | 非空なら指定 Chrome/Safari URL host だけを含める |
+| `exclude-app` | `exclude_apps` | このアプリを除外する。除外のモードでも、指定のモードでも効く |
+| `only-app` | `include_only_apps` | 空でなければ、このアプリだけを記録する |
+| `exclude-site` | `exclude_websites` | Chrome と Safari のこの URL のホストを除外する。どちらのモードでも効く |
+| `only-site` | `include_only_websites` | 空でなければ、Chrome と Safari のこの URL のホストだけを記録する |
 
-- 全 app list の `add` は表示名または bundle ID を受け付け、[`zanei apps`](#apps) の候補に対して解決し、bundle ID があればそれを保存します。未解決値は保存せず code 2 で終了し、近い候補があれば提示します。`--unverified` は未解決値を warning 付きで明示保存します。
-- 値なしの `add` は recent 順の番号選択を開きます。非 TTY または `--quiet` では値が必須で、省略すると code 2 です。`remove` は現在の list 内で解決するため、uninstall 済み entry も消せます。
-- `filter show` は 3 scope、apps/sites の mode と件数、解決した表示名、未解決 entry の `(not installed)` を表示します。hard-coded の組み込み除外も別に表示します。
-- 両 content scope は Safari・Firefox・Brave・Edge・Vivaldi・Arc を既定で除外します。`only-app` に追加するとき、または `exclude-app` から外すときは、private-window 判定がないため `--quiet` 未指定なら warning を表示します。既定値は編集できます。
-- サイトルールはChromeとSafariに適用します。変更は次の設定監視 cycle（通常 2 秒以内）で反映され、再起動は不要です。
+- アプリのリストの `add` には、表示名か bundle ID を渡します。[`zanei apps`](#apps) の候補と照らし合わせ、bundle ID が分かればそれを保存します。見つからない値は保存せず終了コード 2 で終わり、近い候補があれば示します。`--unverified` を付けると、見つからない値を警告付きで保存します。
+- 値なしの `add` は、最近使った順に番号を付けた一覧から選ぶ画面を開きます。ターミナルでないときや `--quiet` のときは値が必要で、省くと終了コード 2 です。`remove` は今のリストの中から探すので、アンインストールしたアプリの項目も消せます。
+- `filter show` は、3 つの範囲それぞれについて、アプリとサイトのモードと件数、表示名、見つからない項目の `(not installed)` を表示します。組み込みの除外も別に表示します。
+- 内容の 2 つの範囲は、既定で Safari、Firefox、Brave、Edge、Vivaldi、Arc を除外します。プライベートウィンドウを見分けられないためです。これらを `only-app` に足すときや `exclude-app` から外すときは、`--quiet` がなければ警告を出します。既定値は変えられます。
+- サイトの規則は Chrome と Safari に効きます。変更は設定を見張る次の確認（ふつう 2 秒以内）で効き、再起動は要りません。
 
-評価順と各 scope が除外する field は[フィルタガイド](/ja/guides/filters)を参照してください。
+どの順で判定し、各範囲が何を記録から外すかは、[フィルタガイド](/ja/guides/filters)にあります。
 
 ## `config`
 
 ```bash
-zanei config init   # 全設定項目にコメントを付けたテンプレートを生成
-zanei config path   # 設定ファイルのパスを表示
-zanei config show   # 有効設定（既定値マージ後）を表示
+zanei config init   # すべての項目にコメントを付けたひな形を作る
+zanei config path   # 設定ファイルのパスを表示する
+zanei config show   # 既定値を補った、今効いている設定を表示する
 zanei config edit   # $EDITOR で設定を開く
 zanei config set capture.text_content true
 zanei config set capture.content_snapshot true
 ```
 
-`config init` は、対応する全設定項目と現在の既定値を含むコメント付きテンプレートを
-生成します。既定の生成先は `~/.config/zanei/config.toml` で、グローバル
-`--config <path>` で別の生成先を指定できます。親ディレクトリがなければ作成します。
-成功時は生成したパスを表示して終了コード 0 で終了します。生成先にファイルが存在する
-場合は変更せず、既存ファイルのパスを表示して終了コード 1 で終了します。
+`config init` は、対応するすべての項目と今の既定値をコメント付きで書いたひな形を作ります。既定の作成先は `~/.config/zanei/config.toml` で、グローバルの `--config <path>` で別の場所にできます。親のディレクトリがなければ作ります。成功すると作ったパスを表示して終了コード 0 で終わります。作成先にファイルがあれば変えずに、そのパスを表示して終了コード 1 で終わります。
 
-`config set <DOTTED_KEY> <VALUE>` は、スカラー設定を 1 項目検証して保存します。対応するキーと値は次のとおりです。
+`config set <DOTTED_KEY> <VALUE>` は、1 つの値の設定を確かめて保存します。使えるキーと値は次のとおりです。
 
 | キー | 設定できる値 |
 | --- | --- |
 | `capture.text_content` | `true`、`false` |
 | `capture.content_snapshot` | `true`、`false` |
-| `output.batch_interval_s` | 0 より大きい符号なし整数 |
-| `output.retention_hours` | 0 より大きい符号なし整数 |
+| `output.batch_interval_s` | 0 より大きい整数 |
+| `output.retention_hours` | 0 より大きい整数 |
 
-配列設定には対応しません。filter リストには [`zanei filter`](#filter)、その他の配列には
-`zanei config edit` を使います。不明なキー、配列キー、不正な値は保存せず終了コード 2 で
-終了します。`output.retention_hours` は稼働中デーモンが再読込し、即時 retention purge に
-反映します。記録デーモンの稼働中に `capture.text_content`・`capture.content_snapshot` または
-`output.batch_interval_s` の変更に成功すると、次のメッセージを表示します。
+配列の設定は変えられません。フィルタのリストには [`zanei filter`](#filter)、ほかの配列には `zanei config edit` を使います。知らないキー、配列のキー、正しくない値は保存せず、終了コード 2 で終わります。
+
+`output.retention_hours` は動いているデーモンが読み直し、すぐに新しい保持期間で古いイベントを削除します。`capture.text_content`、`capture.content_snapshot`、`output.batch_interval_s` は、レコーダーを起動し直すまで効きません。記録中に変えると、次のメッセージを出します。
 
 ```text
 Restart recording with `zanei stop && zanei start` for this to take effect.
 ```
 
-`config set capture.content_snapshot true` は、先に現在の app/site scope を表示し、既定 N の `[y/N]` を待ちます。有効な list に応じて summary を作り、削除までの時間には読み込んだ `output.retention_hours` を使います。既定値では次の英語を表示します。
+`config set capture.content_snapshot true` は、まず今のアプリとサイトの範囲を stderr に表示し、`[y/N]` の答えを待ちます（既定は N）。範囲の表示は今効いているリストから作り、削除までの時間は設定の `output.retention_hours` を使います。既定値では次のように表示します。
 
 ```text
 Content snapshots record the text shown in the frontmost window, including messages and
@@ -685,40 +712,40 @@ Current scope (change it first if this is not what you want):
 Enable content snapshots with this scope? [y/N]
 ```
 
-`N`・Enter・EOF は file を変更しません。非 TTY で書き込むには `--quiet` が必須で、未指定なら scope summary を stderr に出し、保存せず code 2 で終了します。agent は `filter content-snapshot` で scope を先に決め、何を記録するかを明言してから `zanei config set capture.content_snapshot true --quiet` を使い、再起動します。`false` への変更は確認しません。
+`N`、Enter、EOF では、ファイルを変えません。`--quiet` を付けると、確認を出さずに保存します。stdin か stderr がターミナルでないときは、`--quiet` がないと保存できません。その場合は範囲を stderr に表示し、保存せずに終了コード 2 で終わります。`false` にするときは確認しません。
 
-CLI 自体は画面収録を要求せず、システム設定も開きません。要求するのは次回起動時の recorder です（[権限ガイド](/ja/guides/permissions#画面収録)）。
+CLI は画面収録を求めず、システム設定も開きません。求めるのは、次に起動したときのレコーダーです（[権限ガイド](/ja/guides/permissions#画面収録)）。
 
-スキーマは[設定リファレンス](/ja/reference/config)を参照。
+設定のすべての項目は[設定リファレンス](/ja/reference/config)にあります。
 
 ## `mcp`
 
-stdio MCP サーバを起動します。stdin/stdout 上の JSON-RPC で、ネットワークは一切使いません。通常は MCP クライアント（Claude Code・Codex・opencode・Claude Desktop 等）から起動され、手で叩くものではありません。
+stdio の MCP サーバを起動します。stdin と stdout で JSON-RPC をやりとりし、ネットワークは使いません。ふつうは MCP クライアント（Claude Code、Codex、opencode、Claude Desktop など）が起動するので、手で実行することはありません。
 
 ```bash
 zanei mcp [--store <PATH>]
 ```
 
-- ストアへの**read-only ビュー**。記録デーモンとは独立プロセス。
-- 公開ツール：`get_timeline` / `query_events` / `get_status` — [MCP リファレンス](/ja/reference/mcp)参照。
+- ストアを読むだけです。記録のデーモンとは別のプロセスで動きます。
+- ツールは `get_timeline`、`query_events`、`get_status` の 3 つです。詳しくは [MCP リファレンス](/ja/reference/mcp)を参照してください。
 
 ## `setup`
 
-対象 agent 向けの Zanei 指示と MCP 連携を設定します。CLI を実行する agent には skill ファイルを配置します。Claude Desktop の chat は MCP 登録のみ、opencode の MCP JSON は手動設定用に表示します。
+エージェントに Zanei の使い方の指示と MCP の登録を設定します。CLI を実行できるエージェントには skill のファイルを置きます。Claude Desktop のチャットには MCP の登録だけをします。opencode の MCP の JSON は、自分で書き込めるように表示します。
 
 ```bash
-zanei setup --agent claude            # SKILL.md を Claude Code の skill 位置へ + MCP 登録
+zanei setup --agent claude            # SKILL.md を Claude Code の skill の場所に置き、MCP を登録
 zanei setup --agent codex --scope user
-zanei setup --agent hermes            # skill を ~/.hermes/skills/ へ + ~/.hermes/config.yaml に MCP 登録
-zanei setup --agent pi                # skill を ~/.pi/agent/skills/ または .pi/skills/ へ。MCP なし
-zanei setup --agent claude-desktop    # claude_desktop_config.json へ MCP 登録
-zanei setup --agent opencode          # skill を opencode の skill 位置へ + MCP JSON を表示
+zanei setup --agent hermes            # skill を ~/.hermes/skills/ に置き、~/.hermes/config.yaml に MCP を登録
+zanei setup --agent pi                # skill を ~/.pi/agent/skills/ か .pi/skills/ に置く。MCP はなし
+zanei setup --agent claude-desktop    # claude_desktop_config.json に MCP を登録
+zanei setup --agent opencode          # skill を opencode の skill の場所に置き、MCP の JSON を表示
 ```
 
 | フラグ | 説明 |
 | --- | --- |
 | `--agent` | `claude` / `codex` / `opencode` / `hermes` / `pi` / `claude-desktop` |
-| `--scope` | `project`（既定。カレントリポジトリ）/ `user`（ユーザー全体） |
-| `--print` | 書き込み予定のファイル変更を、実際には書き込まず表示する |
+| `--scope` | `project`（既定。今のリポジトリ）/ `user`（ユーザー全体）。ユーザー全体にしか設定しないエージェントでは無視する |
+| `--print` | 書き込む予定の変更を、書き込まずに表示する |
 
-agent 別の挙動とセットアップ出力は [agent セットアップ](/ja/agents/setup)を参照。
+エージェントごとの動きと出力は[エージェントの設定](/ja/agents/setup)を参照してください。
