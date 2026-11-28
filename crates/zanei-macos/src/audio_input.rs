@@ -23,7 +23,7 @@ use std::{
 
 use zanei_collector::{Capability, Collector, CollectorError, RawEvent};
 use zanei_core::{
-    privacy::PrivacyScope,
+    privacy::{PrivacyScope, UseKey},
     schema::{App, CaptureContext, EmptyData, Event, EventData, Window},
 };
 
@@ -161,10 +161,10 @@ pub fn recorded_open_uses<'a>(events: impl IntoIterator<Item = &'a Event>) -> Ve
     for event in events {
         match event.data {
             EventData::AudioInputStart(_) => {
-                open.insert(AppKey::of(&event.app), event.app.clone());
+                open.insert(UseKey::of(&event.app), event.app.clone());
             }
             EventData::AudioInputStop(_) => {
-                open.remove(&AppKey::of(&event.app));
+                open.remove(&UseKey::of(&event.app));
             }
             _ => {}
         }
@@ -302,16 +302,22 @@ struct Output<'a> {
 }
 
 impl Output<'_> {
-    fn send(&self, data: EventData, open: OpenUse, window: Option<Window>) -> Result<(), Unsent> {
+    fn send(
+        &self,
+        data: EventData,
+        app: App,
+        window: Option<Window>,
+        capture_context: CaptureContext,
+    ) -> Result<(), Unsent> {
         let sent = self.sender.try_send(RawEvent {
             observed_at: None,
             source: SOURCE.to_owned(),
             event_type: data.event_type().to_owned(),
-            app: open.app,
+            app,
             window,
             element: None,
             data,
-            capture_context: open.context,
+            capture_context,
         });
         sent.map_err(|error| match error {
             TrySendError::Full(_) => Unsent::Full,
@@ -319,9 +325,13 @@ impl Output<'_> {
         })
     }
 
-    /// A stop repeats its start's app and page, so the filters judge both alike.
-    fn stop(&self, open: &OpenUse) -> Result<(), Unsent> {
-        self.send(EventData::AudioInputStop(EmptyData {}), open.clone(), None)
+    fn stop(&self, app: App) -> Result<(), Unsent> {
+        self.send(
+            EventData::AudioInputStop(EmptyData {}),
+            app,
+            None,
+            Default::default(),
+        )
     }
 }
 
@@ -401,22 +411,21 @@ fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output
     let mut current = BTreeMap::new();
     for process in processes {
         if let Some(app) = attribute(&process, &apps, |pid| system.executable(pid)) {
-            current.entry(AppKey::of(&app)).or_insert(app);
+            current.entry(UseKey::of(&app)).or_insert(app);
         }
     }
     let mut uses = lock(uses);
     uses.open
-        .retain(|key, open| current.contains_key(key) || output.stop(open).is_err());
+        .retain(|key, app| current.contains_key(key) || output.stop(app.clone()).is_err());
     for (key, app) in current {
         if uses.open.contains_key(&key) {
             continue;
         }
         let window = app.pid.and_then(|pid| system.front_window(pid));
         let context = system.capture_context(&app, window.as_ref());
-        let open = OpenUse { app, context };
         let start = EventData::AudioInputStart(EmptyData {});
-        if output.send(start, open.clone(), window).is_ok() {
-            uses.open.insert(key, open);
+        if output.send(start, app.clone(), window, context).is_ok() {
+            uses.open.insert(key, app);
         }
     }
 }
@@ -428,7 +437,7 @@ fn close_all(uses: &Mutex<OpenUses>, output: &Output<'_>) {
     for _ in 0..CLOSE_ATTEMPTS {
         let mut uses = lock(uses);
         let mut disconnected = false;
-        uses.open.retain(|_, open| match output.stop(open) {
+        uses.open.retain(|_, app| match output.stop(app.clone()) {
             Ok(()) => false,
             Err(Unsent::Full) => true,
             Err(Unsent::Disconnected) => {
@@ -493,44 +502,19 @@ fn outermost_app(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// An app as the filters and Pantaray key it: by bundle identifier, else by name.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum AppKey {
-    Bundle(String),
-    Name(String),
-}
-
-impl AppKey {
-    fn of(app: &App) -> Self {
-        app.bundle_id
-            .clone()
-            .map_or_else(|| Self::Name(app.name.clone()), Self::Bundle)
-    }
-}
-
-/// A use recorded as open: the app and page its start named.
-#[derive(Clone, Debug)]
-struct OpenUse {
-    app: App,
-    context: CaptureContext,
-}
-
-/// The uses recorded as open.
+/// The uses recorded as open, each with the app its start named.
 #[derive(Default)]
 struct OpenUses {
-    open: BTreeMap<AppKey, OpenUse>,
+    open: BTreeMap<UseKey, App>,
 }
 
 impl OpenUses {
-    /// Uses restored from the store, whose page was not kept.
     fn from_apps(apps: Vec<App>) -> Self {
-        let open = apps.into_iter().map(|app| {
-            let key = AppKey::of(&app);
-            let context = CaptureContext::default();
-            (key, OpenUse { app, context })
-        });
         Self {
-            open: open.collect(),
+            open: apps
+                .into_iter()
+                .map(|app| (UseKey::of(&app), app))
+                .collect(),
         }
     }
 }

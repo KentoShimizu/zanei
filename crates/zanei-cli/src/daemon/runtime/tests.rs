@@ -240,7 +240,8 @@ fn typed_collector_failure_and_recovery_are_persisted_by_the_heartbeat() {
     config.capture.sources = vec![CaptureSource::Browser];
     let mut config_watcher =
         ConfigWatcher::new(directory.path().join("config.toml")).expect("config watcher");
-    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer)).expect("pipeline");
+    let mut pipeline =
+        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
     let mut collectors = CollectorSet::new(&config);
     collectors
         .chrome
@@ -313,6 +314,115 @@ fn typed_collector_failure_and_recovery_are_persisted_by_the_heartbeat() {
     );
     drop(daemon);
     pipeline.shutdown().expect("pipeline shutdown");
+}
+
+#[test]
+fn exclusion_reload_with_audio_input_running_rejudges_pending_bodies() {
+    let directory = TempDir::new().expect("temporary directory");
+    let store_path = directory.path().join("store.sqlite");
+    let writer = Arc::new(Mutex::new(
+        StoreWriter::open(&store_path).expect("store writer"),
+    ));
+    let reader = StoreReader::open(&store_path).expect("store reader");
+    let mut config = Config::default();
+    config.capture.sources = vec![CaptureSource::AudioInput, CaptureSource::Input];
+    config.capture.text_content = true;
+    let mut config_watcher =
+        ConfigWatcher::new(directory.path().join("config.toml")).expect("config watcher");
+    let mut pipeline =
+        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
+    let mut collectors = CollectorSet::new(&config);
+    if collectors.audio_input.is_none() {
+        return; // Below macOS 14 there is no audio input collector to restart.
+    }
+    collectors.start_audio_input(pipeline.sender(), std::time::Instant::now());
+    let owner = StoreOwner::new(DaemonMode::Launchd, "2026-11-28T10:00:00.000Z".to_owned());
+    let base_collector_failures = BTreeMap::new();
+    let mut paused = false;
+    let mut degraded = BTreeMap::new();
+    let mut daemon = ActiveDaemon {
+        store_path: &store_path,
+        config_watcher: &mut config_watcher,
+        active_retention_hours: config.output.retention_hours,
+        pending_retention_hours: None,
+        writer: &writer,
+        reader: &reader,
+        pipeline: &pipeline,
+        collectors: &mut collectors,
+        owner: &owner,
+        base_dropped: 0,
+        base_collector_failures: &base_collector_failures,
+        paused: &mut paused,
+        intake_suspended: false,
+        degraded: &mut degraded,
+        last_status: reader.status().expect("initial store status"),
+        last_capabilities: None,
+        initial_input_monitoring_status: None,
+        permission_request_worker: None,
+        pending_permission_request: None,
+        executable_guard: ExecutableGuard::new(directory.path().join("zanei")),
+    };
+    // Typing in another app is pending in the pipeline when its body becomes excluded.
+    daemon
+        .pipeline
+        .sender()
+        .send(typed_text("dev.example.App", "private"))
+        .expect("pending input");
+    let mut replacement = config.filter.clone();
+    replacement
+        .text_content
+        .exclude_apps
+        .push("dev.example.App".to_owned());
+
+    daemon.replace_filter(&replacement).expect("replace filter");
+    drop(daemon);
+    collectors.stop();
+    pipeline.shutdown().expect("pipeline shutdown");
+
+    let stored = reader
+        .query(
+            &zanei_core::store::QueryFilter {
+                types: vec!["input.key".to_owned()],
+                ..Default::default()
+            },
+            48,
+        )
+        .expect("query");
+    let [event] = stored.events.as_slice() else {
+        panic!("expected one input.key, got {:?}", stored.events);
+    };
+    let zanei_core::schema::EventData::InputKey(data) = &event.data else {
+        panic!("expected input.key");
+    };
+    assert_eq!(data.text, None, "the new filter judges the pending body");
+}
+
+fn typed_text(bundle_id: &str, text: &str) -> zanei_collector::RawEvent {
+    use zanei_core::schema::{App, EventData, InputKeyData, InputKeyKind, Window};
+    zanei_collector::RawEvent {
+        observed_at: None,
+        source: "test.collector".to_owned(),
+        event_type: "input.key".to_owned(),
+        app: App {
+            name: "Example".to_owned(),
+            bundle_id: Some(bundle_id.to_owned()),
+            pid: Some(1),
+        },
+        window: Some(Window {
+            title: None,
+            id: None,
+        }),
+        element: None,
+        data: EventData::InputKey(InputKeyData {
+            kind: InputKeyKind::Text,
+            modifiers: vec![],
+            count: 1,
+            combo: None,
+            text: Some(text.to_owned()),
+            field_kind: None,
+        }),
+        capture_context: Default::default(),
+    }
 }
 
 #[test]
@@ -416,7 +526,8 @@ fn three_missing_executable_checks_trigger_shutdown_and_clear_heartbeat() {
     let writer = Arc::new(Mutex::new(writer));
     let reader = StoreReader::open(&store_path).expect("store reader");
     let config = Config::from_toml("[capture]\nsources = []\n").expect("daemon config");
-    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer)).expect("pipeline");
+    let mut pipeline =
+        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
     let mut collectors = CollectorSet::new(&config);
     let mut notifications = Vec::new();
 
@@ -534,7 +645,8 @@ fn stop_during_blocking_initialization_skips_startup_and_uses_shutdown_cleanup()
     let mut config_watcher =
         ConfigWatcher::new(directory.path().join("config.toml")).expect("watcher");
     let mut collectors = CollectorSet::new(&config);
-    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer)).expect("pipeline");
+    let mut pipeline =
+        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
     let mut paused = false;
     let mut degraded = BTreeMap::new();
     let base_collector_failures = BTreeMap::new();

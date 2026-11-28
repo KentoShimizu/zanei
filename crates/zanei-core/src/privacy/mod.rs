@@ -2,16 +2,16 @@
 
 mod capture_policy;
 mod matcher;
+mod paired;
 mod redactor;
 
 use crate::config::FilterConfig;
 use crate::normalize::{NormalizedEvent, PolicySelectors, enforce_size_limits};
 use crate::schema::{App, Element, Event, EventData};
 
-pub use capture_policy::{
-    CaptureDeniedReason, CapturePolicyDecision, evaluate_capture_policy, evaluate_paired_end_policy,
-};
+pub use capture_policy::{CaptureDeniedReason, CapturePolicyDecision, evaluate_capture_policy};
 pub use matcher::{BUILT_IN_EXCLUDED_APP_NAMES, BUILT_IN_EXCLUDED_BUNDLE_IDS};
+pub use paired::{PairedUses, UseKey};
 
 use matcher::{app_is_allowed, extract_url_host, host_is_allowed};
 use redactor::redact_event;
@@ -85,20 +85,15 @@ impl PrivacyFilter {
         if !app_is_allowed_for(PrivacyScope::AllEvents, app, &self.config) {
             return None;
         }
-        if let Some(policy) = &self.config.capture_policy {
-            let decision = if matches!(event.data, EventData::AudioInputStop(_)) {
-                evaluate_paired_end_policy(policy, app, selectors.url.as_deref())
-            } else {
-                evaluate_capture_policy(
-                    policy,
-                    app,
-                    selectors.title.as_deref(),
-                    selectors.url.as_deref(),
-                )
-            };
-            if decision != CapturePolicyDecision::Allow {
-                return None;
-            }
+        if let Some(policy) = &self.config.capture_policy
+            && evaluate_capture_policy(
+                policy,
+                app,
+                selectors.title.as_deref(),
+                selectors.url.as_deref(),
+            ) != CapturePolicyDecision::Allow
+        {
+            return None;
         }
         let host = selectors.url.as_deref().and_then(extract_url_host);
         // The optional evaluator owns URL-unavailable behavior, matching native capture.

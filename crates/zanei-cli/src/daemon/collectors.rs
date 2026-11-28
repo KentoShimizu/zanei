@@ -8,6 +8,7 @@ use std::{
 use zanei_collector::{Capability, Collector, RawEvent};
 use zanei_core::{
     config::{CaptureConfig, CaptureSource, Config, FilterConfig},
+    schema::App,
     store::{QueryFilter, StoreError, StoreReader},
 };
 use zanei_macos::{
@@ -294,23 +295,10 @@ impl CollectorSet {
 
     /// Hands the audio input collector the uses the store records as still open, so a
     /// crash never leaves a use open past the next start.
-    pub(crate) fn restore_audio_input(
-        &self,
-        reader: &StoreReader,
-        retention_hours: u64,
-    ) -> Result<(), StoreError> {
-        let Some(audio_input) = &self.audio_input else {
-            return Ok(());
-        };
-        let filter = QueryFilter {
-            types: vec!["audio_input.*".to_owned()],
-            ..QueryFilter::default()
-        };
-        let recorded = reader.query(&filter, retention_hours)?;
-        audio_input
-            .collector
-            .restore(recorded_open_uses(&recorded.events));
-        Ok(())
+    pub(crate) fn restore_audio_input(&self, open: Vec<App>) {
+        if let Some(audio_input) = &self.audio_input {
+            audio_input.collector.restore(open);
+        }
     }
 
     pub(crate) fn replace_filter(&mut self, filter: FilterConfig) {
@@ -487,6 +475,20 @@ impl SourceGate {
         };
         source.is_some_and(|source| self.sources.contains(&source))
     }
+}
+
+/// The audio input uses the store records as open: started and not stopped.
+pub(crate) fn recorded_audio_input_uses(
+    reader: &StoreReader,
+    retention_hours: u64,
+) -> Result<Vec<App>, StoreError> {
+    let filter = QueryFilter {
+        types: vec!["audio_input.*".to_owned()],
+        ..QueryFilter::default()
+    };
+    Ok(recorded_open_uses(
+        &reader.query(&filter, retention_hours)?.events,
+    ))
 }
 
 fn subscriber(subscribers: &mut Vec<SyncSender<WorkspaceEvent>>) -> Receiver<WorkspaceEvent> {

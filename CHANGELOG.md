@@ -14,8 +14,8 @@
   abnormally, the next start closes the uses that ended meanwhile. The
   `audio_input` source is on by default; app exclusions apply as to every
   other event. For Chrome and Safari, website rules judge a start by the page
-  its window shows and the stop by the same page, and window-title rules do
-  not apply to a stop, so a recorded start always gets its stop.
+  its window shows. A stop is recorded exactly when the start it closes was,
+  so starts and stops stay paired under every website and window rule.
 
 ## 0.7.0 — 2026-10-12
 

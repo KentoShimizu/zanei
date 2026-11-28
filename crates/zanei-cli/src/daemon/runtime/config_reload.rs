@@ -9,14 +9,11 @@ use super::{ActiveDaemon, DaemonError, apply_retention, lock_writer};
 
 impl ActiveDaemon<'_> {
     pub(super) fn replace_filter(&mut self, filter: &FilterConfig) -> Result<(), DaemonError> {
-        // A filter that newly excludes an app using audio input would drop its stop and
-        // leave the use open. Write and persist the stops under the old filter, then the
-        // starts of the uses still running under the new one.
+        // Close the uses at the change, so an app the new filter excludes records nothing
+        // after it: the stops pass because the pipeline admitted their starts, and the
+        // starts of uses still running are judged by the new filter.
         let reopen_audio_input =
             self.collectors.filter_differs(filter) && self.collectors.stop_audio_input();
-        if reopen_audio_input {
-            self.pipeline.flush()?;
-        }
         // Replace the downstream privacy filter first: events admitted by the old
         // collector policy, including queued events, must use the new filter.
         self.pipeline.replace_filter(filter)?;
