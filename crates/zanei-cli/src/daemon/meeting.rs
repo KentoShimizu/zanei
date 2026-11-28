@@ -133,6 +133,7 @@ impl Meeting {
     /// With `host_events`, offers go to stdout. The requests queued for an earlier recorder are
     /// dropped: they name its calls, and the CLI queues nothing without a running recorder. The
     /// calls the store records as open (`recorded_open_starts`) are closed as interrupted.
+    /// Like the recorder's other permissions, what the helper reports missing is asked for now.
     pub(crate) fn start(
         config: &Config,
         host_events: bool,
@@ -147,7 +148,18 @@ impl Meeting {
         let host = host_events.then(|| Box::new(io::stdout()) as HostOutput);
         let executable = crate::executable::current().map_err(DaemonError::CurrentExecutable)?;
         let helper = helper::locate(&executable);
-        Ok(Self::new(config, host, helper, signals, events))
+        let mut meeting = Self::new(config, host, helper, signals, events);
+        meeting.prepare_missing();
+        Ok(meeting)
+    }
+
+    /// Runs `prepare` when the helper reports a missing permission or speech model. The helper
+    /// is the recorder's child, so macOS asks on behalf of the recorder, which records the calls.
+    /// A Mac that cannot transcribe, or a recorder without the helper, asks for nothing.
+    fn prepare_missing(&mut self) {
+        if matches!(self.availability(), MeetingAvailability::ActionRequired(_)) {
+            self.prepare();
+        }
     }
 
     /// A recorder without a host or a helper, whose transcript events go nowhere.
@@ -449,7 +461,7 @@ impl Meeting {
         }
         // Offered means available, which a helper's status reported.
         let ask = HelperCommand::Ask { app: app.name };
-        let asked = (self.helper.as_deref()).map(|helper| Session::spawn(helper)?.sent(&ask));
+        let asked = (self.helper.as_deref()).map(|helper| Session::spawn(helper, true)?.sent(&ask));
         match asked {
             Some(Ok(session)) => self.session = Some((key.clone(), session)),
             Some(Err(error)) => {

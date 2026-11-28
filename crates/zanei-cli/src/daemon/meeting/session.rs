@@ -42,9 +42,12 @@ pub(super) struct Session {
 }
 
 impl Session {
-    pub(super) fn spawn(helper: &Path) -> Result<Self, HelperError> {
+    /// `standalone`: no host offers calls, so the helper shows the consent window and the
+    /// menu bar item while it transcribes.
+    pub(super) fn spawn(helper: &Path, standalone: bool) -> Result<Self, HelperError> {
         let mut child = Command::new(helper)
             .arg("session")
+            .args(standalone.then_some("--standalone"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;

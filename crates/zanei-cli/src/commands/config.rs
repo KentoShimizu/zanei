@@ -41,7 +41,7 @@ const CONFIG_OPTION_COMMENTS: [ConfigOptionComment; 20] = [
     ConfigOptionComment {
         section: "capture",
         key: "sources",
-        description: "Event families to capture: app, window, ui, input, browser, audio_input, and transcript (opt-in).",
+        description: "Event families to capture: app, window, ui, input, browser, audio_input, and transcript.",
     },
     ConfigOptionComment {
         section: "capture",

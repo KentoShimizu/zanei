@@ -249,3 +249,74 @@ fn fix_opens_screen_recording_last_without_changing_the_exit_code() {
             .contains("       /Applications/Zanei.app\n")
     );
 }
+
+#[test]
+fn missing_call_transcription_permissions_are_optional_rows_with_how_to_grant_them() {
+    use zanei_core::meeting::{
+        MeetingAction, MeetingAvailability, MeetingReport, MeetingState, MeetingUnavailable,
+    };
+
+    let report_with = |availability| {
+        let config = Config::default();
+        let required = crate::daemon::required_capabilities_for(&config);
+        let snapshot = DaemonCapabilities::new(
+            required.clone(),
+            CapabilityState::Available,
+            CapabilityState::Available,
+            CapabilityState::Available,
+        )
+        .with_automate_safari(CapabilityState::Available)
+        .with_meeting(MeetingReport {
+            availability,
+            state: MeetingState::Idle,
+        });
+        build_report(
+            &config,
+            &required,
+            snapshot,
+            true,
+            StoreKeyReport::default(),
+            HealthReport::status_missing(),
+        )
+        .expect("call transcription report fixture")
+    };
+    let render = |report: &DoctorReport| {
+        super::render_human(report, Path::new("/tmp/recorder"), false, true)
+    };
+
+    let missing = report_with(MeetingAvailability::ActionRequired(vec![
+        MeetingAction::AudioCapture,
+        MeetingAction::SpeechModel,
+    ]));
+    assert!(missing.ok);
+    assert_eq!(missing.exit_code(), super::super::EXIT_SUCCESS);
+    assert_eq!(missing.permissions_to_fix(true), None);
+    let rendered = render(&missing);
+    assert!(rendered.contains("microphone       granted         optional; call transcription"));
+    assert!(rendered.contains("system_audio     not_granted     optional; call transcription"));
+    assert!(rendered.contains("run `zanei meeting prepare`"));
+    assert!(rendered.contains("System Audio Recording Only"));
+    assert!(rendered.contains("Recording works without them."));
+    let json = serde_json::to_value(&missing).expect("doctor json");
+    assert_eq!(
+        json["meeting_availability"],
+        serde_json::json!({ "action_required": ["audio_capture", "speech_model"] })
+    );
+
+    let granted = render(&report_with(MeetingAvailability::Available));
+    assert!(granted.contains("system_audio     granted"));
+    assert!(!granted.contains("zanei meeting prepare"));
+    let model_only = render(&report_with(MeetingAvailability::ActionRequired(vec![
+        MeetingAction::SpeechModel,
+    ])));
+    assert!(!model_only.contains("System Audio Recording Only"));
+
+    for reason in [
+        MeetingUnavailable::OsTooOld,
+        MeetingUnavailable::HelperUnavailable,
+    ] {
+        let rendered = render(&report_with(MeetingAvailability::Unavailable(reason)));
+        assert!(!rendered.contains("microphone "), "{reason:?}");
+        assert!(!rendered.contains("call transcription"), "{reason:?}");
+    }
+}

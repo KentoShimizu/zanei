@@ -47,7 +47,7 @@ pub enum CaptureSource {
     Input,
     Browser,
     AudioInput,
-    /// Call transcripts; an explicit opt-in, never a default source.
+    /// Call transcripts. Each call is transcribed only after the user accepts it.
     Transcript,
 }
 
@@ -129,6 +129,7 @@ impl Default for CaptureConfig {
                 CaptureSource::Input,
                 CaptureSource::Browser,
                 CaptureSource::AudioInput,
+                CaptureSource::Transcript,
             ],
             text_content: false,
             content_snapshot: false,
@@ -363,6 +364,7 @@ mod tests {
                 CaptureSource::Input,
                 CaptureSource::Browser,
                 CaptureSource::AudioInput,
+                CaptureSource::Transcript,
             ]
         );
         assert!(!config.capture.text_content);

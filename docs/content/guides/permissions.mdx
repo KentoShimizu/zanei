@@ -3,7 +3,7 @@ title: macOS permissions
 description: The macOS permissions Zanei uses, how to grant them, and how to check them with zanei doctor.
 ---
 
-Depending on what you record, Zanei uses up to three macOS permissions. With content snapshots on, it can also use one optional permission, [Screen Recording](#screen-recording).
+Depending on what you record, Zanei uses up to three macOS permissions. With content snapshots on, it can also use one optional permission, [Screen Recording](#screen-recording). To transcribe calls, it also uses two optional permissions, [Microphone and System Audio Recording](#microphone-and-system-audio-recording).
 
 ## Required permissions
 
@@ -31,6 +31,15 @@ Screen Recording is optional and used only while `capture.content_snapshot` is o
 - Without it, Accessibility snapshots continue as before. Exit codes and `permissions_ok` do not change. `zanei status` and `zanei doctor` show the current state.
 - macOS may ask you from time to time whether Zanei should keep Screen Recording access. Declining turns off only reading from the screen.
 
+## Microphone and System Audio Recording
+
+These two permissions are optional. Zanei uses them only to transcribe calls (`transcript` in `capture.sources`, on by default). The microphone gives your voice, and System Audio Recording gives the sound of the call app. They are asked for only on macOS 26 or later on Apple silicon, with the `zanei-meeting` helper that comes with `Zanei.app`.
+
+- At startup, the recorder asks for the ones macOS has not asked about yet. On other Macs, it asks for nothing.
+- Without them, recording goes on and `start` does not exit with code 3. Only transcription is unavailable. `zanei status` and `zanei doctor` show what is missing.
+- To be asked again, run `zanei meeting prepare` while Zanei is running. If no dialog appears, switch on `Zanei` in System Settings (see the table below).
+- Granting these does not transcribe anything yet. Zanei asks you about each call, and transcribes only the calls you accept.
+
 ## First-time setup
 
 Permission dialogs name the app `Zanei`. Accessibility adds a `Zanei` row automatically. Input Monitoring may show no row even after you grant it in the dialog.
@@ -52,6 +61,8 @@ Permission dialogs name the app `Zanei`. Accessibility adds a `Zanei` row automa
 | Input Monitoring | Privacy & Security → Input Monitoring |
 | Automation | Privacy & Security → Automation |
 | Screen Recording (optional) | Privacy & Security → Screen Recording (Screen & System Audio Recording on macOS 15 and later) |
+| Microphone (optional) | Privacy & Security → Microphone |
+| System Audio Recording (optional) | Privacy & Security → Screen & System Audio Recording → System Audio Recording Only |
 
 You always grant permissions yourself. Zanei never grants them for you and never edits the macOS permission database.
 

@@ -91,7 +91,7 @@ Commands with a `--format` option support these values:
 
 ## `doctor`
 
-Diagnoses recorder health and the granted state of required TCC permissions (Accessibility / Input Monitoring / Automation) against the configured sources and content opt-ins. While content snapshots are on, it also shows the optional Screen Recording permission that the text-recognition fallback uses.
+Diagnoses recorder health and the granted state of required TCC permissions (Accessibility / Input Monitoring / Automation) against the configured sources and content opt-ins. While content snapshots are on, it also shows the optional Screen Recording permission that the text-recognition fallback uses. On a Mac that can transcribe calls, it also shows the optional microphone and System Audio Recording permissions.
 
 ```bash
 zanei doctor            # human-readable; shows granting steps and the System Settings pane if anything is missing
@@ -112,7 +112,7 @@ content snapshots are on and the recorder reports Screen Recording as not grante
 opens the Screen Recording pane, after any required panes or on its own when nothing required is
 missing, and copies and reveals the same `Zanei.app` target as for Input Monitoring.
 
-- Exits with **code 3** if any required permission is missing. Screen Recording is optional and never causes code 3.
+- Exits with **code 3** if any required permission is missing. Screen Recording, the microphone, and System Audio Recording are optional and never cause code 3.
 - `input_monitoring` counts as required when the configuration captures `input.*` or `ui.click`;
   when neither `input` nor `ui` is selected, its absence still yields `ok`.
 
@@ -122,7 +122,7 @@ missing, and copies and reveals the same `Zanei.app` target as for Input Monitor
 {
   "ok": false,
   "reported_by_recorder": true,
-  "capture_sources": ["app", "window", "ui", "input", "browser", "audio_input"],
+  "capture_sources": ["app", "window", "ui", "input", "browser", "audio_input", "transcript"],
   "capabilities": {
     "read_accessibility_tree": {
       "state": "available", "required": true,
@@ -160,6 +160,8 @@ missing, and copies and reveals the same `Zanei.app` target as for Input Monitor
 Capability `state` values are `available` / `action_required` / `deferred`; `capture_screen` can also be `unavailable`. The nested macOS `detail` preserves the native permission name and `granted` / `denied` / `not_determined` status, and owns the relevant System Settings URL and optional target bundle ID. `reported_by_recorder` is `true` when the result came from a fresh recorder heartbeat. Without one, `doctor` probes from its own process, sets this field to `false`, and the human output notes that the recorder must be started to see its own permissions.
 
 `capture_screen` is the optional Screen Recording permission for the text-recognition fallback of content snapshots. Only the recorder reports it, while `capture.content_snapshot` is on; below macOS 14 its state is `unavailable`. It always has `required: false` and never affects `ok` or the exit code. A local probe would check the terminal's permission, so when the recorder has not reported it, including without a fresh recorder heartbeat, `doctor` omits it and the human output shows the fallback state as unknown. Human-readable output marks Screen Recording as optional and states the fallback state, for example `OCR fallback off: Screen Recording not granted` or `OCR fallback unavailable: requires macOS 14`.
+
+`meeting_availability` is call transcription as the recorder reports it, with the same values as `meeting.availability` in [`status --json`](#status). It is omitted when the recorder has not reported it. On a Mac that can transcribe calls, the human output adds the rows `microphone` and `system_audio`, each `granted` or `not_granted`, marked optional. When one is missing, it says how to grant it: run [`zanei meeting prepare`](#meeting) while Zanei is running, and if no dialog appears, switch Zanei on in System Settings under Microphone, or under Screen & System Audio Recording → System Audio Recording Only. Recording works without them; only transcription is unavailable.
 
 `store_key` reports where the store's encryption key is. `state` is `key_store` (the key was found; `detail` names the place, either the login Keychain or the `ZANEI_STORE_KEY_FILE` development override), `not_needed` (the store is missing, plaintext, or not recognized), `missing` (the store is encrypted but there is no key), `mismatch` (the key does not decrypt this store), `key_store_locked` or `key_store_denied` (`detail` carries the platform's advice, for example that the login Keychain is locked), or `unavailable`; `detail` is present only when there is more to report. Human-readable output adds a `Store key: ...` line after the permission table. `doctor` does not fail when the store is locked: it reports the key state and probes permissions from its own process instead.
 
@@ -243,7 +245,7 @@ Once the daemon is alive, the permission check below may take up to another 20 s
 
 ### Permission check
 
-At recorder startup, required missing Accessibility and Input Monitoring permissions are requested once. While content snapshots are on, the optional Screen Recording permission is then requested once if it is not granted; it never affects the exit code (see the [permissions guide](/guides/permissions#screen-recording)). Automation remains deferred until the first real Apple Event to Chrome. `--foreground` makes the same requests from the foreground process.
+At recorder startup, required missing Accessibility and Input Monitoring permissions are requested once. While content snapshots are on, the optional Screen Recording permission is then requested once if it is not granted; it never affects the exit code (see the [permissions guide](/guides/permissions#screen-recording)). While `transcript` is a source and the `zanei-meeting` helper reports that the Mac can transcribe calls, the recorder also asks for the microphone and System Audio Recording permissions that macOS has not asked about yet, and fetches the speech model, the same way as [`meeting prepare`](#meeting). These two permissions are optional: without them, recording goes on and `start` does not exit with code 3. On another Mac, or without the helper, nothing more is asked. Automation remains deferred until the first real Apple Event to Chrome. `--foreground` makes the same requests from the foreground process.
 
 After the recorder reports that it is alive, background `start` rereads the recorder's permission snapshot once per second for up to 20 seconds while it remains pending. At the 5-second mark, it prints `Waiting for the recorder's permission check...` once to stderr unless `--quiet` is set.
 
@@ -406,7 +408,7 @@ Human-readable output shows the current app/site scope next to enabled `TEXT CON
   "store_write_state": "healthy",
   "degraded": {},
   "store": { "path": "~/.local/state/zanei/store.sqlite", "size_bytes": 5242880, "retention_hours": 48, "oldest_event_ts": "2026-08-14T09:00:00.000Z", "encryption": "sqlcipher" },
-  "capture": { "sources": ["app", "window", "ui", "input", "browser", "audio_input"], "text_content": false, "content_snapshot": false, "ocr": null },
+  "capture": { "sources": ["app", "window", "ui", "input", "browser", "audio_input", "transcript"], "text_content": false, "content_snapshot": false, "ocr": null },
   "meeting": null,
   "permissions_ok": true
 }
@@ -500,7 +502,7 @@ zanei meeting prepare            # ask for the microphone and system audio permi
 
 `CALL_ID` is the `call_id` the recorder reports in [`status --json`](#status) (`meeting.state`) and in `transcript.*` events: `call_` followed by a ULID. Anything else is a usage error (code 2). The command only queues the request for the recorder, which reads it within about a second; it exits with code 0 once queued and does not wait for the outcome, which appears in `status`. `record` is honored only while the call is in progress and not being transcribed. Like `pause`, `meeting` needs a running recorder and exits with **code 4** when there is none, queuing nothing.
 
-Without [`--host-events`](#host-events), the `zanei-meeting` helper asks in its own window. `prepare` asks once for the permissions and fetches the speech model, then `status` shows the new availability. When the recorder exits (a signal, `zanei stop`, or its parent closing stdin), a transcription ends with `transcript.stop` reason `shutdown` after the helper's last segments; one the recorder could not close is closed with reason `interrupted` on its next start.
+Without [`--host-events`](#host-events), the `zanei-meeting` helper asks in its own window. `prepare` asks for the permissions macOS has not asked about yet and fetches the speech model, then `status` shows the new availability. The recorder does the same on each start, so `prepare` is needed only to ask again while it runs. When the recorder exits (a signal, `zanei stop`, or its parent closing stdin), a transcription ends with `transcript.stop` reason `shutdown` after the helper's last segments; one the recorder could not close is closed with reason `interrupted` on its next start.
 
 ## `record`
 

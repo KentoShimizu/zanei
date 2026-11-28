@@ -79,6 +79,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use tempfile::TempDir;
+    use zanei_core::config::CaptureSource;
+    use zanei_core::meeting::{MeetingAction, MeetingAvailability, MeetingReport, MeetingState};
     use zanei_core::store::{DaemonMode, DaemonState, StoreWriter};
     use zanei_core::{CapabilityState, DaemonCapabilities};
 
@@ -161,6 +163,32 @@ mod tests {
         assert_eq!(
             permission_state(&Config::default(), Some(&status)),
             StartPermissionState::PendingSnapshot
+        );
+    }
+
+    #[test]
+    fn missing_call_transcription_permissions_never_fail_the_start() {
+        let missing = MeetingReport {
+            availability: MeetingAvailability::ActionRequired(vec![
+                MeetingAction::Microphone,
+                MeetingAction::AudioCapture,
+            ]),
+            state: MeetingState::Idle,
+        };
+        let status = StoreStatus {
+            last_known_capabilities: Some(granted_permissions().with_meeting(missing)),
+            ..StoreStatus::default()
+        };
+
+        assert!(
+            Config::default()
+                .capture
+                .sources
+                .contains(&CaptureSource::Transcript)
+        );
+        assert_eq!(
+            permission_state(&Config::default(), Some(&status)),
+            StartPermissionState::Ready
         );
     }
 

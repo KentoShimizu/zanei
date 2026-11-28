@@ -92,6 +92,9 @@ pub(super) fn build_report(
         missing_permissions,
         reported_by_recorder,
         content_snapshot: config.capture.content_snapshot,
+        meeting_availability: snapshot
+            .meeting()
+            .map(|meeting| meeting.availability.clone()),
         store_key,
         health,
     })
