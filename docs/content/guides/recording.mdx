@@ -19,7 +19,7 @@ Recording runs in a background process (a launchd agent). You control it with th
 zanei start
 ```
 
-At startup, the recorder asks macOS once for each missing permission. While permissions are missing, `start` exits with code 3, but the recorder keeps running. Grant them, restart with `zanei stop && zanei start`, and check with `zanei doctor`. The [permissions guide](/guides/permissions) has the steps.
+At startup, the recorder asks macOS once for each missing permission. When the recorder reports a missing required permission, `start` exits with code 3, but the recorder keeps running. If `start` stops waiting before the recorder has reported, it can exit with 0. The optional Screen Recording permission never affects the exit code (see the [CLI reference](/reference/cli#start)). Grant them, restart with `zanei stop && zanei start`, and check with `zanei doctor`. The [permissions guide](/guides/permissions) has the steps.
 
 ### Running in the foreground
 

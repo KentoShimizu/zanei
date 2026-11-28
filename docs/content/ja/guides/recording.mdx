@@ -19,7 +19,7 @@ description: 記録の開始、停止、一時停止と、状態の確かめ方�
 zanei start
 ```
 
-起動すると、足りない権限を macOS に 1 回ずつ求めます。権限が足りないうちは終了コード 3 で終わりますが、記録のプロセスは動いたままです。許可したら `zanei stop && zanei start` で起動し直し、`zanei doctor` で確かめてください。手順は[権限ガイド](/ja/guides/permissions)にあります。
+起動すると、足りない権限を macOS に 1 回ずつ求めます。記録のプロセスが必要な権限の不足を報告すると、`start` は終了コード 3 で終わりますが、記録のプロセスは動いたままです。報告を待っている間に `start` の待ち時間が過ぎたときは 0 で戻ることがあります。任意の画面収録は終了コードに影響しません（[CLI リファレンス](/ja/reference/cli#start)）。許可したら `zanei stop && zanei start` で起動し直し、`zanei doctor` で確かめてください。手順は[権限ガイド](/ja/guides/permissions)にあります。
 
 ### 前面で試す
 

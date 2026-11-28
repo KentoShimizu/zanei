@@ -42,7 +42,7 @@ Permission dialogs name the app `Zanei`. Accessibility adds a `Zanei` row automa
 5. Check with `zanei doctor`. Its result comes from the recorder itself and is correct even when Input Monitoring shows no row.
 
 :::note
-- While permissions are missing, `start` exits with code 3. The recorder keeps running, so you can grant them and restart.
+- When the recorder reports a missing required permission, `start` exits with code 3. If `start` stops waiting before the recorder has reported, it can exit with 0 (see the [CLI reference](/reference/cli#start)). Either way the recorder keeps running, so you can grant the permissions and restart.
 - Automation is not asked for at startup. macOS asks the first time Zanei contacts Chrome or Safari. Before you answer that first dialog, `zanei doctor` may show Automation as `not_determined`; answer it and run `doctor` again.
 :::
 
