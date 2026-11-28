@@ -19,7 +19,7 @@ use zanei_collector::{COLLECTOR_CHANNEL_CAPACITY, RawEvent};
 #[cfg(test)]
 use zanei_core::schema::Event;
 use zanei_core::{
-    config::{Config, FilterConfig},
+    config::{CaptureSource, Config, FilterConfig},
     privacy::{PairedUses, PrivacyFilter},
     sink::StreamSink,
     store::{DaemonState, StoreWriter},
@@ -43,23 +43,32 @@ pub(crate) struct Pipeline {
     dropped: Arc<AtomicU64>,
     degraded: Arc<Mutex<BTreeMap<String, String>>>,
     store_health: Arc<Mutex<StoreHealth>>,
+    call_signals: Option<mpsc::Receiver<RawEvent>>,
 }
 
 impl Pipeline {
     /// `open_uses` are the audio input uses the store records as open; their stops pass.
-    /// `call_signals` receives every audio input and app termination event before the gate.
+    /// While `transcript` is a source, every audio input and app termination event also goes,
+    /// before the gate, to the call detector that takes [`Self::take_call_signals`].
     pub(crate) fn store(
         config: &Config,
         writer: SharedStoreWriter,
         open_uses: PairedUses,
-        call_signals: Option<mpsc::Sender<RawEvent>>,
     ) -> Result<Self, DaemonError> {
+        let transcript = config.capture.sources.contains(&CaptureSource::Transcript);
+        let (call_signals, detector) = transcript.then(mpsc::channel).unzip();
         let store_health = Arc::new(Mutex::new(StoreHealth::Healthy));
         let destination = Destination::Store(Box::new(StoreDestination::new(
             writer,
             Arc::clone(&store_health),
         )));
-        Self::spawn(config, destination, store_health, open_uses, call_signals)
+        let mut pipeline = Self::spawn(config, destination, store_health, open_uses, call_signals)?;
+        pipeline.call_signals = detector;
+        Ok(pipeline)
+    }
+
+    pub(crate) fn take_call_signals(&mut self) -> Option<mpsc::Receiver<RawEvent>> {
+        self.call_signals.take()
     }
 
     pub(crate) fn stream(
@@ -119,6 +128,7 @@ impl Pipeline {
             dropped,
             degraded,
             store_health,
+            call_signals: None,
         })
     }
 
@@ -261,7 +271,10 @@ mod tests {
     use zanei_core::{
         config::{CaptureSource, Config},
         schema::Event,
-        schema::{App, EmptyData, EventData, InputKeyData, InputKeyKind, Window},
+        schema::{
+            App, CallId, EmptyData, EventData, InputKeyData, InputKeyKind, TranscriptSegmentData,
+            TranscriptSide, Window,
+        },
         store::{DaemonState, StoreReader, StoreWriter},
     };
 
@@ -291,6 +304,39 @@ mod tests {
         let lines = output.lines().collect::<Vec<_>>();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].contains("\"type\":\"app.launch\""));
+    }
+
+    #[test]
+    fn transcript_text_is_redacted_and_kept_out_while_the_source_is_off() {
+        let segment = || {
+            let data = EventData::TranscriptSegment(TranscriptSegmentData {
+                call_id: CallId::generate(),
+                side: TranscriptSide::Myself,
+                text: Some("card 4111 1111 1111 1111".to_owned()),
+                duration_ms: 900,
+            });
+            zanei_collector::RawEvent {
+                window: None,
+                ..raw(data.event_type(), data)
+            }
+        };
+        for (sources, stored) in [(vec![CaptureSource::Transcript], 1), (vec![], 0)] {
+            let mut config = Config::default();
+            config.capture.sources = sources;
+            let output = NamedTempFile::new().expect("temporary output");
+            let file = output.reopen().expect("reopen output");
+            let mut pipeline =
+                Pipeline::stream(&config, Box::new(BufWriter::new(file))).expect("pipeline");
+            pipeline.sender().send(segment()).expect("segment");
+            pipeline.shutdown().expect("shutdown");
+
+            let output = fs::read_to_string(output.path()).expect("read output");
+            assert_eq!(
+                output.matches("card [REDACTED:credit_card]").count(),
+                stored
+            );
+            assert!(!output.contains("4111"), "{output}");
+        }
     }
 
     #[test]
@@ -452,7 +498,7 @@ on_file_name_unavailable = "block"
         ));
         // Safari's use was left open in the store by the previous recorder.
         let restored = PairedUses::new([&app("Safari")]);
-        let mut pipeline = Pipeline::store(&config, writer, restored, None).expect("pipeline");
+        let mut pipeline = Pipeline::store(&config, writer, restored).expect("pipeline");
         for raw in [
             // An allowed site: the start is stored, and so is its stop.
             start(
@@ -518,8 +564,7 @@ on_file_name_unavailable = "block"
         let writer = Arc::new(Mutex::new(
             StoreWriter::open(store.path()).expect("store writer"),
         ));
-        let mut pipeline =
-            Pipeline::store(&config, writer, Default::default(), None).expect("pipeline");
+        let mut pipeline = Pipeline::store(&config, writer, Default::default()).expect("pipeline");
 
         pipeline
             .sender()
@@ -543,9 +588,8 @@ on_file_name_unavailable = "block"
         let writer = Arc::new(Mutex::new(
             StoreWriter::open(store.path()).expect("store writer"),
         ));
-        let (signals, detector) = std::sync::mpsc::channel();
-        let mut pipeline =
-            Pipeline::store(&config, writer, Default::default(), Some(signals)).expect("pipeline");
+        let mut pipeline = Pipeline::store(&config, writer, Default::default()).expect("pipeline");
+        let detector = pipeline.take_call_signals().expect("call signals");
         for data in [
             EventData::AudioInputStart(EmptyData {}),
             EventData::AppTerminate(EmptyData {}),

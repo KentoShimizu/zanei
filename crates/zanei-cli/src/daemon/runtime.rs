@@ -139,8 +139,8 @@ pub fn run_daemon(
     )?;
     let writer = Arc::new(Mutex::new(writer));
     let paired = PairedUses::new(&open_uses);
-    let (mut meeting, tap) = Meeting::start(&config, host_events, &executable, &writer)?;
-    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired, tap)?;
+    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired)?;
+    let mut meeting = Meeting::start(&config, host_events, &mut pipeline, &writer)?;
     let mut paused = false;
     let _main_thread_observers = main_thread_observers;
     main_thread::run(main_run_loop, "daemon-runtime", move || {
@@ -409,7 +409,7 @@ impl ActiveDaemon<'_> {
                     Ok(Some(config)) => {
                         let previous_capabilities = self.collectors.required_capabilities();
                         self.replace_filter(&config.filter)?;
-                        self.meeting.reconfigure(&config);
+                        self.meeting.reconfigure(&config, Instant::now());
                         queue_permission_expansion(
                             &previous_capabilities,
                             &self.collectors.required_capabilities(),
@@ -501,7 +501,7 @@ impl ActiveDaemon<'_> {
             }
             _ => {}
         }
-        self.meeting.set_paused(*self.paused);
+        self.meeting.set_paused(*self.paused, Instant::now());
         Ok(())
     }
 

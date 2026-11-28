@@ -7,6 +7,7 @@ pub(crate) mod audio_process;
 pub(crate) mod ax;
 pub(crate) mod eventtap;
 pub(crate) mod geometry;
+pub(crate) mod host_time;
 pub(crate) mod input_source;
 pub(crate) mod keychain;
 pub(crate) mod main_run_loop;

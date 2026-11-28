@@ -10,7 +10,7 @@ use std::{
 
 use zanei_core::meeting::helper::HelperStatus;
 
-const HELPER_NAME: &str = "zanei-meeting";
+pub(super) const HELPER_NAME: &str = "zanei-meeting";
 const STATUS_TIMEOUT: Duration = Duration::from_secs(5);
 const STATUS_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
@@ -21,11 +21,11 @@ pub(super) fn locate(executable: &Path) -> Option<PathBuf> {
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum HelperError {
-    #[error("failed to run {HELPER_NAME} status: {0}")]
+    #[error("failed to run or talk to {HELPER_NAME}: {0}")]
     Launch(#[from] io::Error),
     #[error("{HELPER_NAME} status did not finish within {} seconds", STATUS_TIMEOUT.as_secs())]
     Timeout,
-    #[error("{HELPER_NAME} status exited with {0}")]
+    #[error("{HELPER_NAME} exited with {0}")]
     Failed(ExitStatus),
     #[error("{HELPER_NAME} status printed an invalid line: {0}")]
     InvalidStatus(#[from] serde_json::Error),

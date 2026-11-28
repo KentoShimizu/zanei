@@ -18,19 +18,39 @@ use zanei_core::{
     store::StoreWriter,
 };
 
-use super::Meeting;
+use super::{super::pipeline::Pipeline, Meeting};
+
+mod transcription;
 
 const READY: &str = r#"{"locale":"ja-JP","os_supported":true,"transcriber_available":true,"locale_status":"installed","microphone":"granted","audio_capture":"granted"}"#;
 const NO_MICROPHONE: &str = r#"{"locale":"ja-JP","os_supported":true,"transcriber_available":true,"locale_status":"installed","microphone":"not_determined","audio_capture":"granted"}"#;
 const ZOOM: &str = "us.zoom.xos";
 const CHROME: &str = "com.google.Chrome";
 const MEET: &str = "https://meet.google.com/abc";
+const RECORDING: &str = r#"{"type":"recording"}"#;
+const SEGMENT: &str =
+    r#"{"type":"segment","side":"others","start_host_time":1,"end_host_time":2,"text":"hello"}"#;
+/// The fake helper; the session logs every command it gets to `commands`.
+const HELPER: &str = r#"case "$1" in
+status) cat status ;;
+session) while read -r line; do
+  echo "$line" >> commands
+  case "$line" in
+    *'"type":"start"'*) . ./on_start ;;
+    *'"type":"stop"'*) . ./on_stop ;;
+  esac
+done ;;
+esac
+"#;
 
 /// A recorder started with `--host-events`, with a helper next to it that reports `status`
-/// (none: no helper), driven by call signals and a clock in seconds.
+/// (none: no helper), driven by call signals and a clock in seconds. The helper's session runs
+/// the files `on_start` and `on_stop` for those commands.
 struct Harness {
     meeting: Meeting,
     signals: mpsc::Sender<RawEvent>,
+    /// What the meeting sent the pipeline.
+    events: mpsc::Receiver<RawEvent>,
     origin: Instant,
     /// The helper and the host's stdout, of which `read` lines were taken.
     directory: TempDir,
@@ -45,36 +65,67 @@ impl Harness {
 
     fn with(config: &Config, status: Option<&str>) -> Self {
         let directory = TempDir::new().expect("helper directory");
+        let write = |name: &str, content: &str| {
+            fs::write(directory.path().join(name), content).expect("helper file");
+        };
+        write("on_start", &format!("echo '{RECORDING}'; echo '{SEGMENT}'"));
+        write("on_stop", "echo '{\"type\":\"stopped\"}'; exit 0");
         let helper = status.map(|status| {
-            let (path, status_file) = (directory.path().join("zanei-meeting"), "status");
-            fs::write(directory.path().join(status_file), status).expect("status file");
-            let script = format!(
-                "#!/bin/sh\ncd '{}'\ncase \"$1\" in\nstatus) cat {status_file} ;;\nesac\n",
-                directory.path().display()
-            );
+            write("status", status);
+            let path = directory.path().join("zanei-meeting");
+            let script = format!("#!/bin/sh\ncd '{}'\n{HELPER}", directory.path().display());
             fs::write(&path, script).expect("helper script");
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
             path
         });
         let (signals, receiver) = mpsc::channel();
+        let (sender, events) = mpsc::sync_channel(64);
         let stdout = fs::File::create(directory.path().join("stdout")).expect("host stdout");
         let host = Some(Box::new(stdout) as super::HostOutput);
-        let meeting = Meeting::new(config, host, helper, receiver);
+        let meeting = Meeting::new(config, host, helper, receiver, sender);
         Self {
             meeting,
             signals,
+            events,
             origin: Instant::now(),
             directory,
             read: 0,
         }
     }
 
+    fn now(&self, seconds: u64) -> Instant {
+        self.origin + Duration::from_secs(seconds)
+    }
+
     fn at(&mut self, seconds: u64, signals: impl IntoIterator<Item = RawEvent>) {
         signals
             .into_iter()
             .for_each(|raw| self.signals.send(raw).expect("signal"));
-        self.meeting
-            .tick(self.origin + Duration::from_secs(seconds));
+        self.meeting.tick(self.now(seconds));
+    }
+
+    /// Ticks at `seconds` until the host lines so far satisfy `done`, as the helper answers.
+    fn wait(&mut self, seconds: u64, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
+        let (mut lines, deadline) = (Vec::new(), Instant::now() + Duration::from_secs(5));
+        while !done(&lines) {
+            assert!(
+                Instant::now() < deadline,
+                "the helper did not answer: {lines:?}"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+            self.at(seconds, []);
+            lines.extend(self.lines());
+        }
+        lines
+    }
+
+    /// The `type` of each event sent to the pipeline, with its reason when it has one.
+    fn sent(&self) -> Vec<String> {
+        let event = |raw: RawEvent| match raw.data {
+            EventData::TranscriptStop(stop) => format!("{} {:?}", raw.event_type, stop.reason),
+            _ => raw.event_type,
+        };
+        self.events.try_iter().map(event).collect()
     }
 
     fn lines(&mut self) -> Vec<Value> {
@@ -94,7 +145,9 @@ impl Harness {
     }
 
     fn refusal(&mut self, call_id: &CallId) -> String {
-        self.meeting.handle(MeetingRequest::Record(call_id.clone()));
+        let now = self.now(0);
+        self.meeting
+            .handle(MeetingRequest::Record(call_id.clone()), now);
         let lines = self.lines();
         assert_eq!(
             (lines.len(), &lines[0]["type"]),
@@ -182,7 +235,7 @@ fn offers_only_listed_apps_and_sites_after_five_seconds_of_input() {
     let call_id = serde_json::from_value(call_id.clone()).expect("call id");
     let no_sites = "[capture]\nsources = [\"transcript\"]\n[meeting]\ncall_sites = []";
     let no_sites = Config::from_toml(no_sites).expect("config");
-    harness.meeting.reconfigure(&no_sites);
+    harness.meeting.reconfigure(&no_sites, harness.now(10));
     harness.at(10, [start(CHROME, Some(MEET))]);
     harness.at(20, []);
     assert_eq!(harness.lines(), [closed(&call_id, "excluded")]);
@@ -210,14 +263,20 @@ fn an_offer_lapses_after_two_minutes_and_its_call_after_a_minute_without_input()
     harness.at(145, []);
     assert_eq!(harness.lines(), [closed(&call_id, "expired")]);
     assert_eq!(harness.meeting.report().state, MeetingState::Idle);
-    // The call goes on, so `record` passes every check; only starting the helper session,
-    // which this recorder does not do yet, refuses it.
-    assert_eq!(harness.refusal(&call_id), "unavailable");
+    // The call goes on, so `record` still transcribes it, until the call ends.
+    let record = MeetingRequest::Record(call_id.clone());
+    harness.meeting.handle(record, harness.now(145));
+    assert_eq!(
+        harness.wait(145, |lines| !lines.is_empty())[0]["type"],
+        "recording"
+    );
 
     harness.at(203, []);
     assert!(harness.lines().is_empty());
-    harness.at(204, []);
-    assert_eq!(harness.lines(), [closed(&call_id, "call_ended")]);
+    let stopped = harness.wait(204, |lines| !lines.is_empty());
+    let expected =
+        json!({ "type": "recording_stopped", "call_id": call_id, "reason": "call_ended" });
+    assert_eq!(stopped, [expected]);
     assert_eq!(harness.refusal(&call_id), "not_active");
 }
 
@@ -236,16 +295,16 @@ fn a_second_call_is_not_offered_while_one_is() {
 fn a_pause_and_an_exclusion_close_the_offer_and_exclusions_win_over_the_lists() {
     let mut harness = Harness::new(Some(READY));
     let paused = harness.offered(ZOOM, None, 0);
-    harness.meeting.set_paused(true);
+    harness.meeting.set_paused(true, harness.now(0));
     assert_eq!(harness.lines(), [closed(&paused, "paused")]);
     assert_eq!(harness.refusal(&paused), "not_active");
-    harness.meeting.set_paused(false);
+    harness.meeting.set_paused(false, harness.now(0));
 
     let excluded = harness.offered(CHROME, Some(MEET), 10);
     let config =
         "[capture]\nsources = [\"transcript\"]\n[filter]\nexclude_websites = [\"google.com\"]";
     let config = Config::from_toml(config).expect("config");
-    harness.meeting.reconfigure(&config);
+    harness.meeting.reconfigure(&config, harness.now(20));
     assert_eq!(harness.lines(), [closed(&excluded, "excluded")]);
     harness.at(30, [start(CHROME, Some(MEET))]);
     harness.at(40, []);
@@ -286,8 +345,8 @@ fn granting_or_revoking_a_permission_after_start_changes_whether_a_call_is_offer
         MeetingAvailability::Available
     );
 
-    harness.meeting.set_paused(true);
-    harness.meeting.set_paused(false);
+    harness.meeting.set_paused(true, harness.now(0));
+    harness.meeting.set_paused(false, harness.now(0));
     harness.lines();
     fs::write(&status, NO_MICROPHONE).expect("revoked");
     harness.at(10, [start(ZOOM, None)]);
@@ -307,11 +366,13 @@ fn requests_queued_for_an_earlier_recorder_are_dropped_at_start() {
         .request_meeting(&MeetingRequest::Prepare)
         .expect("queue prepare");
     let writer = Arc::new(Mutex::new(writer));
-    let executable = directory.path().join("zanei");
+    let config = Config::default();
+    let mut pipeline =
+        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
 
-    let (_, tap) = Meeting::start(&Config::default(), false, &executable, &writer).expect("start");
+    Meeting::start(&config, false, &mut pipeline, &writer).expect("start");
 
-    assert!(tap.is_none(), "transcript is off by default");
     let left = writer.lock().expect("writer").take_meeting_requests();
     assert_eq!(left.expect("queue"), Vec::new());
+    pipeline.shutdown().expect("shutdown");
 }
