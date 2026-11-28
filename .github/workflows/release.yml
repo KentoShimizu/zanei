@@ -9,7 +9,8 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-15
+    # The meeting helper needs the macOS 26 SDK (Xcode 26).
+    runs-on: macos-26
     # Pauses until the repository owner approves the deployment to this environment.
     environment: release
     steps:
@@ -40,6 +41,11 @@ jobs:
             target/aarch64-apple-darwin/release/zanei \
             target/x86_64-apple-darwin/release/zanei
 
+      - name: Build the meeting helper
+        run: |
+          swift build -c release --package-path helpers/zanei-meeting \
+            --arch arm64 --arch x86_64 -Xswiftc -warnings-as-errors
+
       - name: Import signing certificate
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -61,11 +67,14 @@ jobs:
       - name: Build and sign app bundle
         run: |
           ./packaging/make-app.sh --timestamp \
-            "Developer ID Application: Kento Shimizu (63KP9X2CM6)"
+            "Developer ID Application: Kento Shimizu (63KP9X2CM6)" \
+            target/release/zanei dist/Zanei.app \
+            helpers/zanei-meeting/.build/apple/Products/Release/zanei-meeting
           plutil -lint dist/Zanei.app/Contents/Info.plist
           test "$(plutil -extract CFBundleIdentifier raw -o - dist/Zanei.app/Contents/Info.plist)" = \
             "dev.zanei.recorder"
           test -x dist/Zanei.app/Contents/MacOS/zanei
+          test -x dist/Zanei.app/Contents/MacOS/zanei-meeting
 
       - name: Notarize
         env:
