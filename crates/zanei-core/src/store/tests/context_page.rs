@@ -16,6 +16,12 @@ const NOW: &str = "2026-09-06T10:00:00.000Z";
 fn now() -> OffsetDateTime {
     OffsetDateTime::parse(NOW, &Rfc3339).unwrap()
 }
+/// `query` and the SQLite export apply retention against the wall clock, so their
+/// window must reach back from today to the fixed fixture day, with two days to spare.
+fn retention_hours_reaching_fixtures() -> u64 {
+    let elapsed = (OffsetDateTime::now_utc() - now()).whole_hours().max(0);
+    u64::try_from(elapsed).unwrap() + 48
+}
 fn event(n: usize, ts: &str) -> crate::schema::Event {
     app_launch(&format!("evt_{n:026}"), ts, "Notes", "com.apple.Notes")
 }
@@ -110,7 +116,11 @@ fn same_time_pages_replay_and_late_appends_wait_for_next_upper_bound() {
     assert_eq!(late.coverage.through, 6);
     // Timestamp query keeps its original semantics and sees the late event first.
     assert_eq!(
-        reader.query(&QueryFilter::default(), 1000).unwrap().events[0].id,
+        reader
+            .query(&QueryFilter::default(), retention_hours_reaching_fixtures())
+            .unwrap()
+            .events[0]
+            .id,
         event(6, NOW).id
     );
 }
@@ -350,7 +360,7 @@ fn exported_identity_and_observable_restore_regressions_require_explicit_restart
         db.path(),
         None,
         &QueryFilter::default(),
-        1000,
+        retention_hours_reaching_fixtures(),
         export.path(),
     )
     .unwrap();
