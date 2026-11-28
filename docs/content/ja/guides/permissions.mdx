@@ -1,118 +1,77 @@
 ---
-title: macOS 権限のセットアップ
-description: Zanei が要求する TCC 権限の一覧、付与手順、zanei doctor による recorder 状態の確認。
+title: macOS の権限
+description: Zanei が使う macOS の権限と、その許可のしかた、zanei doctor での確かめ方です。
 ---
 
-`capture.sources` と 2 つの content opt-in に応じて、Zanei は最大 3 種類の必須の macOS 権限（TCC）を使います。content snapshot が有効な場合は、任意の権限として[画面収録](#画面収録)も求めます。
+Zanei は記録する内容に応じて、macOS の権限を最大 3 つ使います。画面に表示されたテキストの記録を有効にした場合は、任意で[画面収録](#画面収録)も使います。
 
 ## 必要な権限
 
-| 権限 | System Settings 上の項目 | 何のために使うか | 関係するイベント型 |
-| --- | --- | --- | --- |
-| アクセシビリティ | Accessibility | 共有する前面ウィンドウ識別、ウィンドウタイトル・フォーカス・UI 要素・可視 content snapshot の取得 | `window.*` `ui.*` `input.*` `clipboard.*` `browser.navigate` `content.snapshot` |
-| 入力監視 | Input Monitoring | キー・スクロール・クリックの検知 | `input.*` `ui.click` `clipboard.*` |
-| オートメーション | Automation（対象アプリごと） | Chrome/SafariのURLとwindow eligibility を取得し、URL 捕捉と content 抑止に使用 | `browser.navigate`、browserの `ui.value`/`input.key`/clipboard 本文と `content.snapshot` |
+| 権限 | 使い道 | 関係するイベント |
+| --- | --- | --- |
+| アクセシビリティ | 前面のウィンドウを特定し、ウィンドウのタイトル、フォーカス、画面上の要素、表示されたテキストを読みます | `window.*` `ui.*` `input.*` `clipboard.*` `browser.navigate` `content.snapshot` |
+| 入力監視 | キー入力、スクロール、クリックを検知します | `input.*` `ui.click` `clipboard.*` |
+| オートメーション（ブラウザごと） | Chrome と Safari の URL とウィンドウの種類を調べます。URL を記録するときと、記録してよいウィンドウかを判断するときに使います | `browser.navigate`、ブラウザでの入力・クリップボードの本文、`content.snapshot` |
 
-次の性質があります。
+知っておくとよい点です。
 
-- アプリの起動・終了・前面切替（`app.*`）は権限なしで記録できます。何も付与しなくても、アプリ単位の行動履歴は記録されます。
-- `input` と `browser` は、event を app と window に結び付ける単一の前面ウィンドウ識別に Accessibility を使います。event の検出自体には、それぞれ入力監視と Automation も使います。
-- 権限が必須になるのは、それを必要とする機能が有効な場合だけです。`capture.content_snapshot` は `capture.sources` から独立しており、`window` がなくても Accessibility が必要です。snapshot 単独では入力監視は不要です。
-- `browser` がない場合も、対象browserがtext-content scopeで許可され、`text_content` と `ui` / `input` が有効な場合、または有効なcontent-snapshot scopeで許可される場合は、そのbrowserへのAutomation権限が必要です。関連scopeがすべて除外するbrowserでは不要です。
+- アプリの起動、終了、切り替え（`app.*`）には権限が要りません。何も許可しなくても、どのアプリをいつ使ったかは記録されます。
+- 権限が必要になるのは、それを使う機能が有効なときだけです。どの機能がどの権限を使うかは `zanei doctor` が示します。
+- `input` と `browser` も、イベントをどのアプリのどのウィンドウで起きたかに結び付けるために、アクセシビリティを使います。
+- 画面に表示されたテキストの記録（`capture.content_snapshot`）は、`capture.sources` とは別に有効にします。`window` を外していてもアクセシビリティが必要です。入力監視は要りません。
+- `browser` を外していても、Chrome や Safari で入力した内容や表示されたテキストを記録する設定なら、そのブラウザのオートメーションが必要です。
 
 ## 画面収録
 
-| 権限 | System Settings 上の項目 | 何のために使うか | 関係するイベント型 |
-| --- | --- | --- | --- |
-| 画面収録 | Screen Recording（macOS 15 以降は Screen & System Audio Recording） | Accessibility から読めるテキストが少なすぎるウィンドウを、文字認識で読む（macOS 14 以降） | `source: "macos.ocr"` の `content.snapshot` |
+画面収録は任意の権限で、画面に表示されたテキストの記録（`capture.content_snapshot`）が有効な間だけ使います。アクセシビリティから読めるテキストが少なすぎるウィンドウで、画面から文字を読み取るために使います（macOS 14 以降）。この方法で読んだ記録は `source: "macos.ocr"` の `content.snapshot` になります。何をして何を保存しないかは[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)に書いています。
 
-画面収録は任意の権限で、`capture.content_snapshot` が有効な間だけ使います。この権限で何をし、何を決して保存しないかは[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)に書いています。
-
-- **要求のタイミング。** 起動時、アクセシビリティと入力監視の手順に応答があったかタイムアウトした後で、画面収録が未許可なら recorder が 1 回だけ要求します。応答は待ちません。content snapshot が無効なら要求しません。
-- **ダイアログは 1 回だけ。** macOS はこのダイアログを 1 つの app につき 1 回しか表示しません。このフォールバックを含むリリースへ、content snapshot を有効にしたままアップグレードした場合は、アップグレード後の最初の起動で 1 回表示されます。拒否したり見逃したりした場合、以降の起動では再表示されません。`zanei doctor --fix` を実行すると画面収録のペインを開き、`Zanei.app` をコピーして Finder に表示するので、その行を追加するか ON にしてください。
-- **許可した後。** `zanei stop && zanei start` の後に有効になります。
-- **許可しない場合。** Accessibility による snapshot はそのまま続き、フォールバックだけが無効になります。`permissions_ok`、`doctor` の終了コード、`start` の終了コードには影響しません。フォールバックの状態は `zanei status` と `zanei doctor` で確認できます（[CLI リファレンス](/ja/reference/cli#status)）。
-- **再確認。** macOS が、Zanei の画面収録の許可を続けるか定期的に確認を求めることがあります。拒否するとフォールバックは無効になり、Accessibility による snapshot はそのまま続きます。
+- 起動時に、アクセシビリティと入力監視の確認が済んでから 1 回だけ求めます。画面に表示されたテキストの記録が無効なら求めません。
+- macOS はこのダイアログを 1 つのアプリにつき 1 回しか出しません。断ったり見逃したりしたら、`zanei doctor --fix` を実行してください。画面収録の設定を開き、`Zanei.app` の場所をコピーして Finder に表示します。
+- 許可したら `zanei stop && zanei start` で起動し直すと有効になります。
+- 許可しなくても、アクセシビリティで読む記録はそのまま続きます。終了コードや `permissions_ok` も変わりません。今の状態は `zanei status` と `zanei doctor` で確かめられます。
+- macOS がときどき、画面収録の許可を続けるか聞いてくることがあります。断ると画面から読む機能だけが止まります。
 
 ## 初回セットアップ
 
-署名済み app bundle の TCC identity は `dev.zanei.recorder` です。権限ダイアログは `Zanei` 名義で表示されます。アクセシビリティには `Zanei` の行が自動追加されますが、入力監視はダイアログでの付与が有効でも行が自動追加されないことがあります。次の順で設定します。
+権限のダイアログには `Zanei` と表示されます。アクセシビリティの一覧には `Zanei` の行が自動で入ります。入力監視は、ダイアログで許可しても一覧に行が出ないことがあります。
 
-1. `zanei start` を実行します。まっさらな環境での通常のダイアログ表示順は、アクセシビリティ → 許可 → 入力監視です。recorder はアクセシビリティが付与されるまで最長 2 分待ち、その間は入力監視を要求しません。アクセシビリティが付与されるか 2 分の上限に達すると入力監視を要求します。この上限は、アクセシビリティを拒否したユーザーにも入力監視を付与する機会を残すための意図的な挙動です。続けて入力監視のダイアログが表示されることもありますが、表示されない環境もよくあります。表示されない場合は手順 3 に進み、`zanei doctor --fix` から app を手動で追加してください。content snapshot が有効なら、続けて任意の[画面収録](#画面収録)を要求します。各権限を要求するのは、その起動中に 1 回だけです。`start` が終了コード 3 を返した場合も、デーモンは起動済みで、heartbeat が権限不足を報告しています。デーモンは動作を継続します。初回の権限ダイアログが応答待ちの間は、`zanei doctor` がオートメーションを `not_determined` と報告することがあるため、ダイアログに応答してからもう一度実行してください。
-2. 下表のペインを開きます。自動追加されたアクセシビリティの行を ON にします。入力監視に `Zanei` があればその行を ON にしますが、行がないことだけではダイアログでの付与失敗を意味しません。
-3. 一覧から入力監視の権限を操作する場合は、`+` でインストール済みの `Zanei.app` を選択します。まだ権限不足と報告されている間は、`zanei doctor --fix` がペインを開き、symlink 解決後の正確な `Zanei.app` のルート path をコピーして、同じ app を Finder に表示します。ファイル選択ダイアログで Command-Shift-G を押してその path を貼り付けます。手動追加した bundle の行は定着します。
-4. `zanei stop && zanei start` を実行し、付与結果を recorder に反映します。
-5. `zanei doctor` を実行し、recorder 自身に適用されている状態を確認します。入力監視に行がなくても、recorder 由来の結果を正とします。
+1. `zanei start` を実行します。まずアクセシビリティのダイアログが出ます。許可すると（許可しないまま 2 分たっても）、次に入力監視を求めます。入力監視のダイアログは出ない Mac も多いので、出なければ手順 3 に進みます。画面に表示されたテキストの記録が有効なら、最後に画面収録を求めます。どの権限も、1 回の起動で求めるのは 1 回だけです。
+2. システム設定のプライバシーとセキュリティを開き、アクセシビリティの `Zanei` をオンにします。入力監視に `Zanei` があれば、それもオンにします。
+3. 入力監視に行がなければ、`zanei doctor --fix` を実行します。設定の画面が開き、`Zanei.app` の場所がコピーされ、Finder にも表示されます。一覧の `+` を押し、ファイルを選ぶ画面で Command-Shift-G を押してその場所を貼り付けます。こうして足した行は残ります。
+4. `zanei stop && zanei start` で起動し直し、許可を反映させます。
+5. `zanei doctor` で確かめます。一覧に行がなくても、`doctor` が示す記録のプロセスの状態のほうが正しい結果です。
 
-| 権限 | 場所 |
+:::note
+- 権限が足りないうちは `start` が終了コード 3 で終わります。記録のプロセスは動いたままなので、そのまま許可して起動し直せます。
+- オートメーションは起動時には求めません。Zanei が初めて Chrome や Safari に問い合わせるときに macOS が聞きます。最初のダイアログに答える前は、`zanei doctor` がオートメーションを `not_determined` と示すことがあります。答えてからもう一度実行してください。
+:::
+
+| 権限 | システム設定の場所 |
 | --- | --- |
-| アクセシビリティ | Privacy & Security → Accessibility |
-| 入力監視 | Privacy & Security → Input Monitoring |
-| オートメーション | Privacy & Security → Automation（初回の実 Apple Event 時に macOS が確認。起動時には要求しない） |
-| 画面収録（任意） | Privacy & Security → Screen Recording（macOS 15 以降は Screen & System Audio Recording） |
+| アクセシビリティ | プライバシーとセキュリティ → アクセシビリティ |
+| 入力監視 | プライバシーとセキュリティ → 入力監視 |
+| オートメーション | プライバシーとセキュリティ → オートメーション |
+| 画面収録（任意） | プライバシーとセキュリティ → 画面収録（macOS 15 以降は「画面収録とシステムオーディオ録音」） |
 
-付与操作は必ずユーザーが行います。`zanei doctor --fix` は必要なペインを開き、権限ごとの操作を案内します。正確な挙動は次節に書いています。
+許可するのはいつもあなた自身です。Zanei が代わりに許可したり、macOS の権限のデータベースを書き換えたりすることはありません。
 
-## `doctor` で確認する
+## `doctor` で確かめる
 
 ```bash
 zanei doctor
-```
-
-recorder の heartbeat が新鮮な間は、recorder 自身が報告した権限状態を表示します。それ以外では `doctor` プロセスから probe し、人間向け出力に「recorder 自身の権限を見るには起動する」旨を注記します。不足があれば付与手順を案内し、**終了コード 3** で終了します。
-
-```bash
 zanei doctor --fix
-```
-
-`--fix` は不足している必要権限のペインを 1 つずつ開きます。複数のペインが必要な場合は
-ペイン間で Return キー入力を待ち、最後のペイン後には待機しません。`--json --fix` も指定でき、
-最初に JSON report を出力した後、必要権限が不足していれば同じ対話フローを実行します。
-この場合の stdout は JSON のみではありません。アクセシビリティまたは入力監視が不足している
-場合は、symlink 解決後の `Zanei.app` のルート、またはバンドル外の実行ファイルをコピーし、
-同じ対象を Finder に表示します。オートメーションでは、recorder を実行している app/executable
-の `Google Chrome` または `Safari` トグルを有効にするよう案内します。診断コマンドと recorder
-は異なる実行ファイルの場合があります。オートメーションだけが不足している場合は path のコピーや
-Finder 表示を行わず、拒否後の再起動で許可ダイアログが再表示されるとも案内しません。
-content snapshot が有効で、recorder が画面収録を未許可と報告している場合は、そのペインも開いて
-同じ `Zanei.app` をコピーし Finder に表示します。この任意のペインは終了コードを変えません。
-何も不足していなければ `--json --fix` は JSON だけを出力します。
-
-### agent・スクリプト向け：`--json`
-
-```bash
 zanei doctor --json
 ```
 
-```json
-{
-  "ok": false,
-  "reported_by_recorder": true,
-  "capture_sources": ["app", "window", "ui", "input", "browser", "audio_input"],
-  "capabilities": {
-    "read_accessibility_tree": {
-      "state": "available", "required": true,
-      "required_for": ["window.focus", "window.title", "ui.focus", "ui.click", "ui.value", "content.snapshot"],
-      "detail": { "platform": "macos", "permission": "accessibility", "status": "granted", "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" }
-    },
-    "observe_input": {
-      "state": "action_required", "required": true,
-      "required_for": ["input.key", "input.scroll", "clipboard.copy", "clipboard.paste", "ui.click"],
-      "detail": { "platform": "macos", "permission": "input_monitoring", "status": "denied", "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent" }
-    },
-    "automate_browser": {
-      "state": "deferred", "required": true,
-      "detail": { "platform": "macos", "permission": "automation", "status": "not_determined", "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation", "target_bundle_id": "com.google.Chrome" }
-    }
-  }
-}
-```
+`zanei doctor` は、動いている記録のプロセスが報告した権限の状態を表示します。記録のプロセスが動いていなければ、`doctor` 自身の権限を調べて、そのことを書き添えます。足りない権限があれば、許可の手順を示して終了コード 3 で終わります。
 
-capability の `state` は `available` / `action_required` / `deferred` です。内側の macOS `detail` がネイティブな permission 名と status、System Settings URL、必要な場合は target bundle ID を持ちます。`reported_by_recorder` で recorder heartbeat とローカルプロセスの probe を区別できます。権限不足は専用の終了コード 3 で通知されるため、agent やスクリプトは出力を解析せずに権限の問題を判定できます（[終了コード](/ja/reference/cli#終了コード)）。
+`--fix` は、足りない権限の設定画面を 1 つずつ開きます。次の画面に進む前に Return を待ちます。アクセシビリティ、入力監視、画面収録が足りないときは、`Zanei.app` の場所をコピーして Finder に表示します。オートメーションは、記録のプロセスを動かしているアプリの `Google Chrome` または `Safari` をオンにするよう案内します。
 
-## 権限を解除・リセットする
+`--json` は agent やスクリプト向けです。権限が足りないことは終了コード 3 でわかるので、出力を読まなくても判断できます。出力の形と各欄の意味は [CLI リファレンス](/ja/reference/cli#doctor)にあります。
 
-ペインに `Zanei` の行があれば、削除するとその権限を解除できます。または Zanei を停止し、消去する判断に対応する service の reset を実行してから再起動します。
+## 権限を外す・リセットする
+
+システム設定の一覧で `Zanei` の行を消すと、その権限を外せます。許可したかどうかの記録ごと消したいときは、Zanei を止めてから消したい権限だけリセットし、起動し直します。
 
 ```bash
 zanei stop
@@ -122,18 +81,14 @@ tccutil reset ScreenCapture dev.zanei.recorder
 zanei start
 ```
 
-bundle ID を指定する reset は、Zanei がまだインストールされている間に実行します。`tccutil` が解決できるのは LaunchServices に登録済みの bundle だけなので、アンインストール後は `dev.zanei.recorder` に適用できません。bundle を持たない素の `cargo install` 実行ファイルにも適用されません。
+このリセットは Zanei をアンインストールする前に実行してください。`tccutil` はインストールされているアプリしか見つけられません。
 
 ## 権限とコード署名
 
-macOS の権限は署名済み app の identity に紐づきます。リリース成果物には署名・notarize・staple 済みの `Zanei.app` が入り、Homebrew Formula も同じ app を `libexec` に配置して CLI symlink を公開します。どちらも `Zanei.app/Contents/MacOS/zanei` を実行するため、アップグレード後も TCC は `dev.zanei.recorder` に帰属します。
+macOS の権限は、署名されたアプリに結び付きます。配布している `Zanei.app` は署名と公証を済ませてあり、`dev.zanei.recorder` として権限を受けます。Homebrew でも同じアプリが入るので、アップグレードしても許可は残ります。
 
 :::warning[ソースからビルドした場合]
-`-` で ad-hoc 署名したローカル bundle は、再ビルドのたびに権限の再付与が必要になることがあります。素の `cargo install` バイナリには app bundle identity がなく、`+` で追加した行が定着しないことがあり、bundle ID の reset コマンドも適用できません。安定して権限を管理するには app bundle 版を使用してください。
+- 自分で作ったアプリの形（ad-hoc 署名）では、ビルドし直すたびに許可し直しが必要になることがあります。
+- `cargo install` で入れただけのバイナリはアプリの形になっていません。`+` で足した行が残らないことがあり、上のリセットも効きません。
+- 権限を安定して扱うには、配布しているアプリを使ってください。
 :::
-
-## 範囲
-
-- Zanei はアクセシビリティと入力監視の判断を、content snapshot が有効なら画面収録の判断も macOS に要求しますが、権限の付与や TCC データベースの操作は行いません。上の reset コマンドはユーザーが明示的に実行する操作です。オートメーションは初回の実 Apple Event 時に確認されます。
-- recorder は起動時に、必要かつ未付与の権限だけを 1 回要求します。同じ起動中に繰り返し要求しません。
-- バックグラウンド `start` は recorder の権限不足報告後に終了コード 3 を返しますが、デーモンは degraded 状態で動作を継続します。付与後は `zanei stop && zanei start` で再起動します。

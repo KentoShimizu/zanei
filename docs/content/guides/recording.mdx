@@ -1,17 +1,17 @@
 ---
 title: Recording
-description: Starting, stopping, and pausing the daemon, checking status, and the lifecycle of stored data.
+description: Starting, stopping, and pausing recording, checking status, and how stored data is kept.
 ---
 
-Recording runs as a background daemon (a launchd agent), controlled with these commands:
+Recording runs in a background process (a launchd agent). You control it with these commands:
 
 | Command | Effect |
 | --- | --- |
-| `zanei start` | Register with launchd and start background recording |
+| `zanei start` | Register with launchd and start recording in the background |
 | `zanei stop` | Stop recording and unregister from launchd; stored data is kept |
-| `zanei pause --for 30m` | Pause; without `--for`, pauses indefinitely until `resume` |
-| `zanei resume` | Resume from pause |
-| `zanei status` | Check daemon state, event counts, and store info |
+| `zanei pause --for 30m` | Pause; without `--for`, recording stays paused until `resume` |
+| `zanei resume` | Resume after a pause |
+| `zanei status` | Show whether recording runs, event counts, and store info |
 
 ## Starting
 
@@ -19,18 +19,18 @@ Recording runs as a background daemon (a launchd agent), controlled with these c
 zanei start
 ```
 
-At startup, the recorder requests required missing Accessibility and Input Monitoring permissions once. While content snapshots are on, it then requests the optional Screen Recording permission once if it is not granted; that request never changes the exit code. A background `start` exits with code 3 if the recorder heartbeat reports missing permissions, but the daemon remains running in a degraded state. Grant them, run `zanei stop && zanei start`, and verify with `zanei doctor` (see the [permissions guide](/guides/permissions)).
+At startup, the recorder asks macOS once for each missing permission. While permissions are missing, `start` exits with code 3, but the recorder keeps running. Grant them, restart with `zanei stop && zanei start`, and check with `zanei doctor`. The [permissions guide](/guides/permissions) has the steps.
 
 ### Running in the foreground
 
-Two ways to observe what's happening without daemonizing:
+To watch recording without a background process, use one of these:
 
 ```bash
-zanei start --foreground   # same configuration as the daemon, in the foreground (dev/debug)
-zanei record --stream      # stream raw events as NDJSON to stdout
+zanei start --foreground   # same configuration as the background recorder (dev/debug)
+zanei record --stream      # stream recorded events as NDJSON to stdout
 ```
 
-`record` is for piping and experimentation; use `--out events.jsonl` to write to a file. For everyday recording, use `start`.
+`record` is for piping and experiments. To write to a file, use `--out events.jsonl` in place of `--stream`. For everyday recording, use `start`.
 
 ## Checking status
 
@@ -39,7 +39,7 @@ zanei status
 zanei status --json   # for agents and scripts
 ```
 
-The following is an abridged example. The [CLI reference](/reference/cli#status) defines the complete JSON shape and null conditions.
+An abridged example follows. The [CLI reference](/reference/cli#status) lists every field and when it is null.
 
 ```json
 {
@@ -55,42 +55,50 @@ The following is an abridged example. The [CLI reference](/reference/cli#status)
 }
 ```
 
-When there is no daemon to act on (`status`, `stop`, etc.), the exit code is 4.
+When no recorder is running, `status`, `stop`, and similar commands exit with code 4.
 
 ## Diagnosing recorder problems
 
-Run `zanei doctor` first. Its `COLLECTOR HEALTH` section reports the current evidence-based state; `zanei doctor --json` exposes the same information under `health`. The [CLI reference](/reference/cli#recorder-health) defines every state and field.
+Run `zanei doctor` first. Its `COLLECTOR HEALTH` section shows the current state, and `zanei doctor --json` has the same information under `health`.
 
-Read current degradation and cumulative failures separately:
+Read current problems and past failures separately:
 
-- `health.degraded` in `doctor --json` and `degraded` in `status --json` describe only a problem that is current. Human output prints the same map below `COLLECTOR HEALTH` or `DEGRADED`. Chrome and AX diagnostic reasons use stable `phase` and `kind` terms and, when available, the underlying operation and numeric error code. When AX has more than one unresolved failure site, its reason also reports `unresolved_sites`; recovery at one PID and operation does not hide another unresolved site.
-- `collector_failures` is a persisted, monotonically increasing count of failures by collector. Human output prints it below `COLLECTOR FAILURES`. A nonzero count means failures happened in the past; it does not by itself mean the collector is still unhealthy.
+- `health.degraded` in `doctor --json` and `degraded` in `status --json` list only problems happening now.
+- `collector_failures` counts every failure so far. Recovery does not reset it, so a nonzero count does not mean a collector is still failing.
 
-While fresh recorder status from the current owner is available, a current reason is removed only when the collector reports actual recovery. A reason retained after an unexpected collector exit is also removed after the restarted collector runs stably for 60 seconds. If the recorder stops, its status becomes stale, or the persisted recorder instance no longer matches the current owner, recorder-reported diagnostics are removed from the degraded map because current evidence is unavailable, not because recovery occurred. Entries synthesized while reading the store, such as `retired_store`, remain regardless of whether the recorder is running. Interpret the absence of recorder-reported diagnostics using the canonical CLI definitions for [recorder health](/reference/cli#recorder-health) and [`status` fields](/reference/cli#status), especially `health.state` (`stopped`, `stale`, or `suspected_unavailable`, as applicable) and `store_write_state`. Recovery does not reset `collector_failures`, so no recorder-reported diagnostics and a nonzero cumulative count is normal.
+A problem can also disappear from `degraded` when the recorder stops and its current state is unknown. The [CLI reference](/reference/cli#recorder-health) defines each state and when entries are removed.
 
-For a background recorder, launchd writes persistent diagnostic output beside the selected store:
+### Log files
+
+A background recorder writes diagnostic logs next to the store:
 
 | File | Default path |
 | --- | --- |
 | Standard output | `~/.local/state/zanei/store.sqlite.daemon.stdout.log` |
 | Standard error | `~/.local/state/zanei/store.sqlite.daemon.stderr.log` |
 
-With a custom store path, the names are `<store>.daemon.stdout.log` and `<store>.daemon.stderr.log`. Both files are regular files restricted to the current user (`0600`). Zanei does not rotate them automatically. They contain recorder diagnostics only, not captured event payloads or captured text content.
+With a custom `--store` path, the names are `<store>.daemon.stdout.log` and `<store>.daemon.stderr.log`. Only you can read or write them (`0600`). They contain recorder diagnostics only, never captured events or text. Zanei does not rotate them.
 
-Zanei creates a missing store directory with mode `0700` and refuses to start the launchd recorder unless the store and log directory is safe. The directory must be owned by the current user and must not be group- or world-writable. Its ancestors must be owned by root or the current user; a group- or world-writable ancestor also needs the sticky bit. Extended ACL entries that grant access, and ACL entries Zanei cannot safely interpret, are rejected.
+### Store directory check
 
-The startup error names the unsafe directory. Remove group/world write access if it is not intentional. If the error identifies an extended ACL and that ACL is not required, remove it from the named directory:
+If the store directory does not exist, Zanei creates it with owner-only access (`0700`). It does not start the background recorder when the directory could be written by others. The rules:
+
+- You own the directory, and neither your group nor other users can write to it.
+- Each parent directory is owned by root or by you. A parent that your group or other users can write to needs the sticky bit.
+- There is no extended ACL entry that grants access, and no ACL entry Zanei cannot read safely.
+
+When the check fails, the error names the directory. Remove write access you did not intend, or an extended ACL you do not need, and run `zanei start` again:
 
 ```bash
 chmod go-w /path/to/directory-reported-by-zanei
 chmod -N /path/to/directory-reported-by-zanei
 ```
 
-Then run `zanei start` again. If the directory is intentionally shared, choose an owner-only store directory instead of weakening this check.
+If you share the directory on purpose, choose an owner-only directory for the store and keep the check as it is.
 
 ## Pausing and resuming
 
-`pause` turns recording off temporarily, for example during a meeting or a screen share:
+Use `pause` to stop recording for a while, for example during a meeting or a screen share:
 
 ```bash
 zanei pause --for 30m   # resumes automatically after 30 minutes
@@ -98,25 +106,23 @@ zanei pause             # paused until you resume
 zanei resume
 ```
 
-`pause` and `resume` act on a running recorder. To start one that is already paused — so nothing is
-recorded between the start and the pause — use `zanei start --paused`. The pause lives in the store,
-so `zanei status --json` reports it under `paused_persisted` even while no recorder runs.
+`pause` and `resume` act on a running recorder. To record nothing from the very start, use `zanei start --paused`, which starts the recorder already paused. The pause is saved in the store, so `zanei status --json` reports it as `paused_persisted` even while no recorder runs.
 
 :::note
-If you want certain apps or sites permanently excluded rather than temporarily paused, use [filters](/guides/filters); they discard matching events before anything is written to the store.
+To keep certain apps or sites out for good, use [filters](/guides/filters). They discard matching events before anything is written to the store.
 :::
 
 ## Data lifecycle
 
-- Captured events live only in the local SQLite store at `~/.local/state/zanei/store.sqlite` (override with `--store`).
-- Events older than 48 hours are purged at startup and periodically, and are excluded from reads (`retention_hours`, see [configuration](/reference/config)).
-- To delete manually, use `purge`:
+- Captured events are stored only in the local SQLite file `~/.local/state/zanei/store.sqlite`. Change the location with `--store`.
+- By default, events older than 48 hours are deleted at startup and periodically, and reads never return them. Change the period with `retention_hours` (see [configuration](/reference/config)).
+- To delete events yourself, use `purge`:
 
 ```bash
 zanei purge --before 24h   # delete events older than 24 hours
-zanei purge --all          # delete everything (with a confirmation prompt)
+zanei purge --all          # delete everything (asks first)
 ```
 
 :::warning
-`purge` is destructive. `--all` asks for confirmation (suppress with `--quiet`).
+Deleted events cannot be restored. `--all` asks for confirmation first; `--quiet` skips the question.
 :::

@@ -1,15 +1,15 @@
 ---
 title: Retrieving data
-description: The three ways to read recorded activity — timeline, query, and export — and how to choose between them.
+description: The three commands that read recorded activity, timeline, query, and export, and when to use each.
 ---
 
 Recorded data can be read back in three shapes:
 
 | Command | Shape | Best for |
 | --- | --- | --- |
-| [`timeline`](#timeline--llm-ready-summaries) | Session-structured summary, token-budgeted | Feeding an LLM or agent |
-| [`query`](#query--raw-events) | Raw events, filtered | Precise lookups, debugging, custom processing |
-| [`export`](#export--bulk-dumps) | Raw events, everything in range | Backups, external pipelines |
+| [`timeline`](#summaries-with-timeline) | Summary grouped into sessions, within a token budget | Feeding an LLM or agent |
+| [`query`](#raw-events-with-query) | Raw events, filtered | Precise lookups, debugging, custom processing |
+| [`export`](#bulk-dumps-with-export) | Every raw event in range | Backups, external pipelines |
 
 ## Time expressions
 
@@ -18,17 +18,17 @@ Recorded data can be read back in three shapes:
 | Form | Example | Meaning |
 | --- | --- | --- |
 | Relative | `15m` `2h` `1d` `1w` | Looking back from now; units are `s` `m` `h` `d` `w` |
-| Absolute | `2026-08-16T09:00:00Z` | RFC3339 timestamp |
+| Absolute | `2026-08-16T09:00:00Z` | RFC 3339 timestamp |
 | Keyword | `now` | The current moment (mainly for `--until`) |
 
-`--until` defaults to `now`. `--since` defaults per command: `timeline` = `1h`, `query` = `15m`, `export` = `24h`.
+`--until` defaults to `now`. `--since` defaults to `1h` for `timeline`, `15m` for `query`, and `24h` for `export`.
 
-## `timeline` — LLM-ready summaries
+## Summaries with `timeline`
 
-Raw events are split into sessions, deduplicated, coalesced, and serialized to fit a token budget:
+`timeline` splits raw events into sessions, removes duplicates, merges repeated actions, and fits the result into a token budget:
 
 ```bash
-zanei timeline --since 1h                             # Markdown, ~4000 tokens
+zanei timeline --since 1h                             # Markdown, about 4,000 tokens
 zanei timeline --since 30m --format json --granularity fine
 zanei timeline --since 1d --token-budget 8000
 ```
@@ -36,11 +36,13 @@ zanei timeline --since 1d --token-budget 8000
 | Flag | Description |
 | --- | --- |
 | `--since` / `--until` | Range (default `--since 1h`) |
-| `--format` | `md` (default, LLM-ready Markdown) or `json` (structured) |
-| `--token-budget <N>` | Approximate token cap (default 4000). Content is coarsened to fit |
+| `--format` | `md` (default, Markdown for LLMs) or `json` (structured) |
+| `--token-budget <N>` | Approximate token cap (default 4,000) |
 | `--granularity` | `coarse` (default, per session) or `fine` (down to individual interactions) |
 
-Default Markdown output (abridged; headings and activity phrases are emitted exactly as shown):
+When the output would exceed the budget, Zanei first coarsens it and merges adjacent sessions in the same app. If it still does not fit, the oldest sessions are dropped and the output says `Truncated: yes`.
+
+Default Markdown output, abridged. Headings and activity phrases appear exactly as shown:
 
 ```md
 # Zanei timeline
@@ -75,9 +77,12 @@ With `--format json` you get the structured form:
 }
 ```
 
-`event_ids` link each session back to the raw events behind it, so a consumer can drill down with `query`. Each session includes at most 100 IDs; `event_ids_truncated` is always present and becomes `true` when additional IDs exist. If necessary to meet the token budget, all IDs are omitted before sessions are removed.
+`event_ids` link each session to the raw events behind it, so you can drill down with `query`.
 
-## `query` — raw events
+- Each session lists at most 100 IDs. `event_ids_truncated` becomes `true` when there are more.
+- To meet the token budget, all IDs may be dropped before any session is.
+
+## Raw events with `query`
 
 ```bash
 zanei query --since 15m --types browser.navigate,app.activate
@@ -93,31 +98,35 @@ zanei query --since 1d --bundle-id com.google.Chrome --types "browser.*"
 | `--limit <N>` | Max events (default 500) |
 | `--format` | `jsonl` (default) / `json` / `table` |
 
-These flags are **query-time filters**: they narrow what you read, not what gets recorded. For the recording-side boundary, see [filters](/guides/filters).
+Without `--types`, content snapshots (`content.*`) are left out.
 
-## `export` — bulk dumps
+These flags narrow what you read. To decide what gets recorded, use [filters](/guides/filters).
+
+## Bulk dumps with `export`
 
 ```bash
 zanei export --since 24h --format jsonl --out dump.jsonl
 ```
 
-Dumps every raw event in range, for backups or external processing. Default range is `--since 24h`.
+`export` writes every raw event in range, for backups or external processing. The default range is `--since 24h`. Unlike `query`, it includes content snapshots even without `--types`. `--format sqlite` writes a SQLite file (requires `--out`).
+
+Exported files are not encrypted. Protect them like any other sensitive file.
 
 ## Recipes
 
-Restore context when resuming work (the one-liner shipped in skill files; the token budget stays at its default of 4000):
+Restore context when resuming work. This is the command in the shipped skill file, with the default token budget of 4,000:
 
 ```bash
 zanei timeline --since 2h --format md
 ```
 
-Let an agent check whether recording is even on:
+Let an agent check whether recording is on:
 
 ```bash
 zanei status --json
 ```
 
-Pull only what you did in Chrome today:
+Pull only the pages you visited in Chrome today:
 
 ```bash
 zanei query --since 1d --app "Google Chrome" --types browser.navigate --format json
