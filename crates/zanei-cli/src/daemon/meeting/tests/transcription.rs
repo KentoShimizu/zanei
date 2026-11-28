@@ -16,7 +16,10 @@ use zanei_core::{
     store::DaemonState,
 };
 
-use super::{super::super::pipeline::Pipeline, Harness, READY, RECORDING, ZOOM, start};
+use super::{
+    super::{super::pipeline::Pipeline, Phase},
+    Harness, READY, RECORDING, SEGMENT, ZOOM, start,
+};
 
 /// A call offered at 0 s and accepted, with the host lines until one of type `until`.
 fn recording(on_start: Option<&str>, until: &str) -> (Harness, Value, Vec<Value>) {
@@ -130,12 +133,32 @@ fn a_pause_or_an_exclusion_stops_transcription_with_its_reason() {
         "[capture]\nsources = [\"transcript\"]\n[filter]\nexclude_apps = [\"{ZOOM}\"]"
     ))
     .expect("config");
-    for (reason, stop) in [("paused", "Paused"), ("excluded", "Excluded")] {
+    for (reason, stop) in [
+        ("paused", "Paused"),
+        ("excluded", "Excluded"),
+        ("shutdown", "Shutdown"),
+    ] {
         let (mut harness, _, _) = recording(None, "recording");
         harness.sent();
         match reason {
             "paused" => harness.meeting.set_paused(true, harness.now(6)),
-            _ => harness.meeting.reconfigure(&excluded, harness.now(6)),
+            "excluded" => harness.meeting.reconfigure(&excluded, harness.now(6)),
+            // The recorder's exit, on a signal or the parent's stdin closing: the helper's last
+            // segments are collected before the stop.
+            _ => {
+                harness.write(
+                    "on_stop",
+                    &format!("echo '{SEGMENT}'; echo '{{\"type\":\"stopped\"}}'; exit 0"),
+                );
+                harness.meeting.shutdown();
+                assert_eq!(
+                    harness.sent(),
+                    ["transcript.segment", "transcript.stop Shutdown"]
+                );
+                assert_eq!(harness.lines()[0]["reason"], "shutdown");
+                assert!(harness.meeting.calls.is_empty() && harness.meeting.session.is_none());
+                continue;
+            }
         }
         assert_eq!(stopped(&mut harness, 6), reason);
         assert_eq!(harness.sent(), [format!("transcript.stop {stop}")]);
@@ -209,5 +232,100 @@ fn a_pause_stops_transcription_while_a_failing_store_holds_the_flush() {
         harness
             .sent()
             .contains(&"transcript.stop Paused".to_owned())
+    );
+}
+
+#[test]
+fn without_a_host_the_helper_asks_and_a_decline_records_nothing() {
+    let config = Config::from_toml("[capture]\nsources = [\"transcript\"]").expect("config");
+    for (consent, recorded) in [("accepted", true), ("declined", false)] {
+        let mut harness = Harness::with(&config, Some(READY), false);
+        let line = format!("{{\"type\":\"consent\",\"decision\":\"{consent}\"}}\n");
+        harness.write("consent", &line);
+        harness.at(0, [start(ZOOM, None)]);
+        let settled = |harness: &Harness| {
+            let phase = harness
+                .meeting
+                .calls
+                .values()
+                .next()
+                .map(|call| &call.phase);
+            let recording = |phase: &Phase| {
+                matches!(
+                    phase,
+                    Phase::Transcribing {
+                        started_at: Some(_),
+                        ..
+                    }
+                )
+            };
+            phase.is_some_and(|phase| matches!(phase, Phase::NotRecording) || recording(phase))
+        };
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        while !settled(&harness) {
+            assert!(Instant::now() < deadline, "no consent");
+            harness.at(5, []);
+        }
+        let ask = r#"{"type":"ask","app":"us.zoom.xos"}"#;
+        assert!(
+            harness.commands().starts_with(ask),
+            "{}",
+            harness.commands()
+        );
+        let state = harness.meeting.report().state;
+        assert_eq!(
+            matches!(state, MeetingState::Recording { .. }),
+            recorded,
+            "{consent}"
+        );
+        assert_eq!(
+            harness.meeting.session.is_some(),
+            recorded,
+            "a declining helper is closed"
+        );
+    }
+}
+
+#[test]
+fn prepare_rereads_the_status_the_helper_leaves() {
+    let mut harness = Harness::new(Some(super::NO_MICROPHONE));
+    harness
+        .meeting
+        .handle(MeetingRequest::Prepare, harness.now(0));
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let available = zanei_core::meeting::MeetingAvailability::Available;
+    while harness.meeting.report().availability != available {
+        assert!(
+            Instant::now() < deadline,
+            "prepare never updated the status"
+        );
+        harness.at(0, []);
+    }
+}
+
+#[test]
+fn a_prepare_still_running_is_killed_when_the_recorder_exits() {
+    let mut harness = Harness::new(Some(super::NO_MICROPHONE));
+    harness.write("on_prepare", "exec sleep 60");
+    harness
+        .meeting
+        .handle(MeetingRequest::Prepare, harness.now(0));
+    harness.at(1, []);
+    let pid = harness
+        .meeting
+        .preparing
+        .as_ref()
+        .expect("prepare runs")
+        .id();
+
+    harness.meeting.shutdown();
+
+    assert!(harness.meeting.preparing.is_none());
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status();
+    assert!(
+        !alive.expect("kill -0").success(),
+        "prepare (pid {pid}) is left running"
     );
 }

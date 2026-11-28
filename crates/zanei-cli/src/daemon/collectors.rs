@@ -8,7 +8,7 @@ use std::{
 use zanei_collector::{Capability, Collector, RawEvent};
 use zanei_core::{
     config::{CaptureConfig, CaptureSource, Config, FilterConfig},
-    schema::App,
+    schema::{App, CallId, EventData},
     store::{QueryFilter, StoreError, StoreReader},
 };
 use zanei_macos::{
@@ -481,18 +481,29 @@ impl SourceGate {
     }
 }
 
-/// The audio input uses the store records as open: started and not stopped.
-pub(crate) fn recorded_audio_input_uses(
+/// What the store records as started and not stopped: audio input uses, and calls with the app
+/// of their `transcript.start`.
+pub(crate) fn recorded_open_starts(
     reader: &StoreReader,
     retention_hours: u64,
-) -> Result<Vec<App>, StoreError> {
+) -> Result<(Vec<App>, BTreeMap<CallId, App>), StoreError> {
+    let types = ["audio_input.*", "transcript.start", "transcript.stop"];
     let filter = QueryFilter {
-        types: vec!["audio_input.*".to_owned()],
+        types: types.map(str::to_owned).to_vec(),
         ..QueryFilter::default()
     };
-    Ok(recorded_open_uses(
-        &reader.query(&filter, retention_hours)?.events,
-    ))
+    let events = reader.query(&filter, retention_hours)?.events;
+    let mut calls = BTreeMap::new();
+    for event in &events {
+        match &event.data {
+            EventData::TranscriptStart(data) => {
+                drop(calls.insert(data.call_id.clone(), event.app.clone()))
+            }
+            EventData::TranscriptStop(data) => drop(calls.remove(&data.call_id)),
+            _ => {}
+        }
+    }
+    Ok((recorded_open_uses(&events), calls))
 }
 
 fn subscriber(subscribers: &mut Vec<SyncSender<WorkspaceEvent>>) -> Receiver<WorkspaceEvent> {

@@ -7,6 +7,7 @@ use std::{
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use time::OffsetDateTime;
 use zanei_core::{
     RawEvent,
     config::Config,
@@ -14,11 +15,19 @@ use zanei_core::{
         MeetingAvailability, MeetingRequest, MeetingState,
         MeetingUnavailable::{HelperUnavailable, SourceOff},
     },
-    schema::{App, CallId, CaptureContext, EmptyData, EventData, Window},
-    store::StoreWriter,
+    normalize::normalize,
+    privacy::PairedUses,
+    schema::{
+        App, CallId, CaptureContext, EmptyData, EventData, TranscriptStartData, TranscriptStopData,
+        TranscriptStopReason, Window,
+    },
+    store::{QueryFilter, StoreReader, StoreWriter},
 };
 
-use super::{super::pipeline::Pipeline, Meeting};
+use super::{
+    super::{collectors::recorded_open_starts, pipeline::Pipeline},
+    Meeting,
+};
 
 mod transcription;
 
@@ -33,9 +42,11 @@ const SEGMENT: &str =
 /// The fake helper; the session logs every command it gets to `commands`.
 const HELPER: &str = r#"case "$1" in
 status) cat status ;;
+prepare) . ./on_prepare ;;
 session) while read -r line; do
   echo "$line" >> commands
   case "$line" in
+    *'"type":"ask"'*) cat consent ;;
     *'"type":"start"'*) . ./on_start ;;
     *'"type":"stop"'*) . ./on_stop ;;
   esac
@@ -43,9 +54,9 @@ done ;;
 esac
 "#;
 
-/// A recorder started with `--host-events`, with a helper next to it that reports `status`
-/// (none: no helper), driven by call signals and a clock in seconds. The helper's session runs
-/// the files `on_start` and `on_stop` for those commands.
+/// A recorder started with `--host-events` (or without, `host: false`), with a helper next to it
+/// that reports `status` (none: no helper), driven by call signals and a clock in seconds. The
+/// helper's session answers `ask` with the file `consent`, and runs `on_start` and `on_stop`.
 struct Harness {
     meeting: Meeting,
     signals: mpsc::Sender<RawEvent>,
@@ -60,14 +71,20 @@ struct Harness {
 impl Harness {
     fn new(status: Option<&str>) -> Self {
         let config = "[capture]\nsources = [\"transcript\"]";
-        Self::with(&Config::from_toml(config).expect("config"), status)
+        Self::with(&Config::from_toml(config).expect("config"), status, true)
     }
 
-    fn with(config: &Config, status: Option<&str>) -> Self {
+    fn with(config: &Config, status: Option<&str>, host: bool) -> Self {
         let directory = TempDir::new().expect("helper directory");
         let write = |name: &str, content: &str| {
             fs::write(directory.path().join(name), content).expect("helper file");
         };
+        write("ready", READY);
+        write("on_prepare", "cp ready status");
+        write(
+            "consent",
+            "{\"type\":\"consent\",\"decision\":\"accepted\"}\n",
+        );
         write("on_start", &format!("echo '{RECORDING}'; echo '{SEGMENT}'"));
         write("on_stop", "echo '{\"type\":\"stopped\"}'; exit 0");
         let helper = status.map(|status| {
@@ -81,7 +98,7 @@ impl Harness {
         let (signals, receiver) = mpsc::channel();
         let (sender, events) = mpsc::sync_channel(64);
         let stdout = fs::File::create(directory.path().join("stdout")).expect("host stdout");
-        let host = Some(Box::new(stdout) as super::HostOutput);
+        let host = host.then(|| Box::new(stdout) as super::HostOutput);
         let meeting = Meeting::new(config, host, helper, receiver, sender);
         Self {
             meeting,
@@ -315,7 +332,7 @@ fn a_pause_and_an_exclusion_close_the_offer_and_exclusions_win_over_the_lists() 
 fn nothing_is_offered_while_transcription_is_off_unavailable_or_unpermitted() {
     let off = Config::from_toml("[capture]\nsources = [\"audio_input\"]").expect("config");
     for (mut harness, availability) in [
-        (Harness::with(&off, Some(READY)), Some(SourceOff)),
+        (Harness::with(&off, Some(READY), true), Some(SourceOff)),
         (Harness::new(None), Some(HelperUnavailable)),
         (Harness::new(Some(NO_MICROPHONE)), None),
     ] {
@@ -357,22 +374,88 @@ fn granting_or_revoking_a_permission_after_start_changes_whether_a_call_is_offer
 }
 
 #[test]
-fn requests_queued_for_an_earlier_recorder_are_dropped_at_start() {
-    let directory = TempDir::new().expect("store directory");
-    let writer = StoreWriter::open(directory.path().join("store.sqlite")).expect("store");
-    let record = MeetingRequest::Record(CallId::generate());
-    writer.request_meeting(&record).expect("queue record");
-    writer
-        .request_meeting(&MeetingRequest::Prepare)
-        .expect("queue prepare");
-    let writer = Arc::new(Mutex::new(writer));
-    let config = Config::default();
-    let mut pipeline =
-        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
+fn a_start_closes_the_calls_left_open_as_interrupted_whatever_is_captured_now() {
+    let policy = r#"
+[filter.capture_policy.browser]
+mode = "rules"
+default_policy = "block"
+on_url_unavailable = "block"
+block_auth = false
+block_payments = false
+allow_list = [{ host = "meet.google.com", path_prefix = "/", match_subdomains = false }]
+block_list = []
+[filter.capture_policy.ide]
+block_env_files = true
+on_file_name_unavailable = "block"
+"#;
+    let on = "[capture]\nsources = [\"transcript\"]\n";
+    let settings = [
+        "[capture]\nsources = [\"app\"]".to_owned(),
+        format!("{on}[filter]\nexclude_apps = [\"{CHROME}\"]"),
+        format!("{on}{policy}"),
+    ];
+    for now in &settings {
+        let config = Config::from_toml(now).expect("config");
+        let directory = TempDir::new().expect("store directory");
+        let path = directory.path().join("store.sqlite");
+        let mut writer = StoreWriter::open(&path).expect("store");
+        let (open, closed) = (CallId::generate(), CallId::generate());
+        for (call_id, stopped) in [(&open, false), (&closed, true)] {
+            let opened = TranscriptStartData {
+                call_id: call_id.clone(),
+                locale: "ja-JP".to_owned(),
+                site: Some("meet.google.com".to_owned()),
+            };
+            let stop = TranscriptStopData {
+                call_id: call_id.clone(),
+                reason: TranscriptStopReason::UserStopped,
+            };
+            let mut events = vec![EventData::TranscriptStart(opened)];
+            events.extend(stopped.then_some(EventData::TranscriptStop(stop)));
+            for data in events {
+                let event_type = data.event_type().to_owned();
+                let raw = RawEvent {
+                    event_type,
+                    data,
+                    window: None,
+                    ..start(CHROME, None)
+                };
+                let event = normalize(raw, OffsetDateTime::now_utc(), 0)
+                    .expect("event")
+                    .event;
+                writer.append(&event).expect("stored");
+            }
+        }
+        writer
+            .request_meeting(&MeetingRequest::Prepare)
+            .expect("queue prepare");
+        let writer = Arc::new(Mutex::new(writer));
+        let reader = StoreReader::open(&path).expect("reader");
 
-    Meeting::start(&config, false, &mut pipeline, &writer).expect("start");
+        // As the recorder starts: the open starts pair the pipeline's stops and are closed.
+        let (uses, calls) = recorded_open_starts(&reader, 48).expect("open starts");
+        let paired = PairedUses::new(&uses).with_calls(calls.keys());
+        let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired).expect("pipeline");
+        Meeting::start(&config, false, &mut pipeline, (&writer, &calls)).expect("start");
+        pipeline.shutdown().expect("flush");
 
-    let left = writer.lock().expect("writer").take_meeting_requests();
-    assert_eq!(left.expect("queue"), Vec::new());
-    pipeline.shutdown().expect("shutdown");
+        let left = writer.lock().expect("writer").take_meeting_requests();
+        assert_eq!(
+            left.expect("queue"),
+            Vec::new(),
+            "requests for an earlier recorder"
+        );
+        let filter = QueryFilter {
+            types: vec!["transcript.stop".to_owned()],
+            ..QueryFilter::default()
+        };
+        let stops = reader.query(&filter, 48).expect("query").events;
+        let stops: Vec<_> = stops.into_iter().map(|event| event.data).collect();
+        let interrupted = TranscriptStopData {
+            call_id: open,
+            reason: TranscriptStopReason::Interrupted,
+        };
+        assert_eq!(stops.len(), 2, "{now}: {stops:?}");
+        assert_eq!(stops[1], EventData::TranscriptStop(interrupted), "{now}");
+    }
 }

@@ -1,9 +1,10 @@
-//! The `zanei-meeting` helper next to the recorder's executable, and its one-line `status`.
+//! The `zanei-meeting` helper next to the recorder's executable: its one-line `status`, and
+//! `prepare`, which asks for the permissions and fetches the speech model.
 
 use std::{
     io::{self, Read},
     path::{Path, PathBuf},
-    process::{Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Stdio},
     thread,
     time::{Duration, Instant},
 };
@@ -29,6 +30,18 @@ pub(super) enum HelperError {
     Failed(ExitStatus),
     #[error("{HELPER_NAME} status printed an invalid line: {0}")]
     InvalidStatus(#[from] serde_json::Error),
+}
+
+/// Starts `zanei-meeting prepare [--locale <LOCALE>]`, which runs as long as the user takes to
+/// answer the permission dialogs. The caller waits for it without blocking and kills it on exit.
+pub(super) fn prepare(helper: &Path, locale: Option<&str>) -> io::Result<Child> {
+    let locale = locale.map(|locale| ["--locale", locale]);
+    Command::new(helper)
+        .arg("prepare")
+        .args(locale.into_iter().flatten())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
 }
 
 /// Runs `zanei-meeting status [--locale <LOCALE>]`, killing it after five seconds.

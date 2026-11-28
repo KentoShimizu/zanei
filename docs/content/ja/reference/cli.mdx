@@ -466,6 +466,8 @@ zanei meeting prepare            # マイクとシステムオーディオの権
 
 `CALL_ID` は recorder が [`status --json`](#status)（`meeting.state`）と `transcript.*` event で示す `call_id` で、`call_` に ULID が続きます。それ以外は使用法エラー（code 2）です。コマンドは recorder への要求を積むだけで、recorder は 1 秒ほどで読みます。積んだ時点で code 0 で終わり、結果は待ちません。結果は `status` に出ます。`record` が通るのは、通話が続いていて文字起こしをしていないときだけです。`pause` と同じく recorder が動いている必要があり、ないときは何も積まずに **code 4** で終わります。
 
+[`--host-events`](#host-への出来事) なしでは、`zanei-meeting` の helper が自分の窓で確認を出します。`prepare` は権限の確認を 1 回出して言語のモデルを取得し、そのあと `status` に新しい availability が出ます。recorder が終わるとき（signal、`zanei stop`、親が stdin を閉じたとき）、文字起こしは helper の最後の文を受け取ってから理由 `shutdown` の `transcript.stop` で終わります。recorder が閉じられなかったものは、次の起動で理由 `interrupted` で閉じます。
+
 ## `record`
 
 デーモン化せず、生イベントを NDJSON で stdout（またはファイル）へストリームします。パイプ実験・検証用です。常用の記録は [`start`](#start) を使ってください。

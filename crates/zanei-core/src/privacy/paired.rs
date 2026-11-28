@@ -1,14 +1,16 @@
-//! Pairs each `audio_input.stop` with the start this boundary admitted.
+//! Pairs each stop with the start this boundary admitted: an `audio_input.stop` with its app's
+//! `audio_input.start`, a `transcript.stop` with its call's `transcript.start`.
 //!
-//! A stop carries no window and no page, so the filters cannot judge it as they judged its
-//! start. Instead a stop is stored exactly when it closes a start that was admitted for
-//! storage, or one the store already holds; any other stop is dropped.
+//! A stop carries no window, no page, and no text, so the filters cannot judge it as they judged
+//! its start. Instead a stop is stored exactly when it closes a start that was admitted for
+//! storage, or one the store already holds, whatever the capture settings are now; any other
+//! stop is dropped.
 
 use std::collections::BTreeSet;
 
 use super::{PendingEvent, PrivacyFilter};
 use crate::normalize::NormalizedEvent;
-use crate::schema::{App, EventData};
+use crate::schema::{App, CallId, EventData};
 
 /// One app's use of audio input, as starts and stops pair it: by bundle identifier,
 /// else by name.
@@ -27,18 +29,54 @@ impl UseKey {
     }
 }
 
-/// The uses whose start was admitted for storage and whose stop has not been yet.
+/// What a start opens and its stop closes.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Pair {
+    Use(UseKey),
+    Call(CallId),
+}
+
+impl Pair {
+    /// The pair `data` opens (`true`) or closes (`false`), if it is a start or a stop.
+    fn of(data: &EventData, app: &App) -> Option<(Self, bool)> {
+        match data {
+            EventData::AudioInputStart(_) => Some((Self::Use(UseKey::of(app)), true)),
+            EventData::AudioInputStop(_) => Some((Self::Use(UseKey::of(app)), false)),
+            EventData::TranscriptStart(start) => Some((Self::Call(start.call_id.clone()), true)),
+            EventData::TranscriptStop(stop) => Some((Self::Call(stop.call_id.clone()), false)),
+            _ => None,
+        }
+    }
+}
+
+/// The starts admitted for storage, or stored, whose stop has not been yet.
 #[derive(Debug, Default)]
 pub struct PairedUses {
-    open: BTreeSet<UseKey>,
+    open: BTreeSet<Pair>,
 }
 
 impl PairedUses {
-    /// Starts from the uses the store records as open.
+    /// Starts from the audio input uses the store records as open.
     pub fn new<'a>(open: impl IntoIterator<Item = &'a App>) -> Self {
         Self {
-            open: open.into_iter().map(UseKey::of).collect(),
+            open: open
+                .into_iter()
+                .map(|app| Pair::Use(UseKey::of(app)))
+                .collect(),
         }
+    }
+
+    /// Adds the calls the store records as started and not stopped.
+    #[must_use]
+    pub fn with_calls<'a>(mut self, open: impl IntoIterator<Item = &'a CallId>) -> Self {
+        self.open.extend(open.into_iter().cloned().map(Pair::Call));
+        self
+    }
+
+    /// Whether `data` is a stop that closes an open start, which passes whatever the sources.
+    #[must_use]
+    pub fn closes(&self, data: &EventData, app: &App) -> bool {
+        Pair::of(data, app).is_some_and(|(pair, start)| !start && self.open.contains(&pair))
     }
 
     /// Applies `filter` to a new event, pairing a stop with its admitted start.
@@ -47,20 +85,19 @@ impl PairedUses {
         filter: &PrivacyFilter,
         normalized: NormalizedEvent,
     ) -> Option<PendingEvent> {
-        let key = UseKey::of(&normalized.selectors.app);
-        match normalized.event.data {
-            EventData::AudioInputStart(_) => {
+        match Pair::of(&normalized.event.data, &normalized.selectors.app) {
+            Some((pair, true)) => {
                 let admitted = filter.process_pending(normalized)?;
-                self.open.insert(key);
+                self.open.insert(pair);
                 Some(admitted)
             }
-            EventData::AudioInputStop(_) => self.open.remove(&key).then(|| {
+            Some((pair, false)) => self.open.remove(&pair).then(|| {
                 filter.redact(PendingEvent {
                     event: normalized.event,
                     selectors: normalized.selectors,
                 })
             }),
-            _ => filter.process_pending(normalized),
+            None => filter.process_pending(normalized),
         }
     }
 
@@ -74,25 +111,24 @@ impl PairedUses {
         let mut dropped_starts = BTreeSet::new();
         events
             .into_iter()
-            .filter_map(|pending| {
-                let key = UseKey::of(&pending.selectors.app);
-                match pending.event.data {
-                    EventData::AudioInputStart(_) => {
+            .filter_map(
+                |pending| match Pair::of(&pending.event.data, &pending.selectors.app) {
+                    Some((pair, true)) => {
                         let kept = filter.reprocess(pending);
                         if kept.is_some() {
-                            dropped_starts.remove(&key);
+                            dropped_starts.remove(&pair);
                         } else {
-                            self.open.remove(&key);
-                            dropped_starts.insert(key);
+                            self.open.remove(&pair);
+                            dropped_starts.insert(pair);
                         }
                         kept
                     }
-                    EventData::AudioInputStop(_) => {
-                        (!dropped_starts.remove(&key)).then(|| filter.redact(pending))
+                    Some((pair, false)) => {
+                        (!dropped_starts.remove(&pair)).then(|| filter.redact(pending))
                     }
-                    _ => filter.reprocess(pending),
-                }
-            })
+                    None => filter.reprocess(pending),
+                },
+            )
             .collect()
     }
 }
@@ -101,7 +137,10 @@ impl PairedUses {
 mod tests {
     use crate::config::{FilterConfig, RedactorKind};
     use crate::normalize::NormalizedEvent;
-    use crate::schema::{App, CaptureContext, EmptyData, Event, EventData, Redaction};
+    use crate::schema::{
+        App, CallId, CaptureContext, EmptyData, Event, EventData, Redaction, TranscriptStartData,
+        TranscriptStopData, TranscriptStopReason,
+    };
 
     use super::{PairedUses, PrivacyFilter};
 
@@ -284,5 +323,50 @@ mod tests {
                 assert!(!name.contains("alice@example.com"), "{name}");
             }
         }
+    }
+
+    #[test]
+    fn a_call_stop_is_kept_exactly_when_it_closes_an_admitted_or_stored_start() {
+        let (stored, live, orphan) = (CallId::generate(), CallId::generate(), CallId::generate());
+        let call = |data: EventData| {
+            let mut normalized = event("Zoom", true);
+            normalized.event.event_type = data.event_type().to_owned();
+            normalized.event.data = data;
+            normalized
+        };
+        let start = |call_id: &CallId| {
+            call(EventData::TranscriptStart(TranscriptStartData {
+                call_id: call_id.clone(),
+                locale: "ja-JP".to_owned(),
+                site: None,
+            }))
+        };
+        let stop = |call_id: &CallId| {
+            let reason = TranscriptStopReason::Interrupted;
+            call(EventData::TranscriptStop(TranscriptStopData {
+                call_id: call_id.clone(),
+                reason,
+            }))
+        };
+        let mut calls = PairedUses::default().with_calls([&stored]);
+        assert!(calls.closes(&stop(&stored).event.data, &stop(&stored).event.app));
+        let filter = excluding("Zoom");
+        let admitted = [
+            calls.admit(&filter, stop(&stored)),
+            // An excluded app's start is not admitted, and its stop goes with it.
+            calls.admit(&filter, start(&orphan)),
+            calls.admit(&filter, stop(&orphan)),
+            calls.admit(&PrivacyFilter::new(FilterConfig::default()), start(&live)),
+            calls.admit(&filter, stop(&live)),
+            calls.admit(&filter, stop(&stored)),
+        ];
+        assert_eq!(
+            kept(&admitted),
+            [
+                "transcript.stop Zoom",
+                "transcript.start Zoom",
+                "transcript.stop Zoom"
+            ]
+        );
     }
 }
