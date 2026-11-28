@@ -1,13 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-11-29
 
-- Zanei records which app uses audio input, such as the microphone, and
-  when: `audio_input.start` when an app begins and `audio_input.stop` when it
-  ends, from `macos.coreaudio` on macOS 14 or later. Zanei never opens the
-  microphone, records no audio, device names, or input levels, and asks for
-  no permission. A helper process, such as a browser's audio helper, is
-  attributed to its app, so the bundle identifier matches the app's window
+- Zanei records which app uses audio input, such as the microphone, and when:
+  `audio_input.start` when an app begins and `audio_input.stop` when it ends,
+  from `macos.coreaudio` on macOS 14 or later. For these events Zanei does not
+  open the microphone, records no audio, device names, or input levels, and
+  asks for no permission. A helper process, such as a browser's audio helper,
+  is attributed to its app, so the bundle identifier matches the app's window
   events. Starts and stops alternate per app: stopping, pausing, sleep, and a
   filter change that excludes the app close an open use, and starting,
   resuming, and waking reopen the uses still running. After the recorder ends
@@ -16,6 +16,51 @@
   other event. For Chrome and Safari, website rules judge a start by the page
   its window shows. A stop is recorded exactly when the start it closes was,
   so starts and stops stay paired under every website and window rule.
+- Zanei can turn a call into text on the Mac, on macOS 26 or later on Apple
+  silicon. It records `transcript.start`, `transcript.segment`, and
+  `transcript.stop` from `macos.speech`. Each segment is one finished
+  utterance, from you (`self`) or the other side (`others`). The `transcript`
+  source is on by default. On other Macs it does nothing and asks for no
+  permission.
+- When an app keeps using the microphone for 5 seconds, Zanei asks whether to
+  transcribe that call. A recorder started with `--host-events` sends the
+  question to the host app, which answers with `zanei meeting record`.
+  Without a host, the `zanei-meeting` helper asks in a small window and shows
+  a menu bar item with Stop while it transcribes. Nothing is transcribed until
+  you accept, and Zanei asks again for every call. Calls in a browser are
+  offered only in Chrome and Safari, because Zanei needs the page to apply
+  website exclusions and private windows. Excluded apps and sites are never
+  offered.
+- Zanei transcribes both your microphone and the call app's sound. This needs
+  the Microphone and System Audio Recording permissions. The recorder asks
+  for the missing ones at startup, as it does for its other permissions, and
+  has macOS install the speech model when it is missing. Both permissions are
+  optional: without them recording goes on, `start` does not exit with code
+  3, and only transcription is unavailable. `zanei status` and
+  `zanei doctor` show what is missing.
+- The sound stays in memory and is never written to disk or sent anywhere.
+  Only the text is stored. Filters, pause, retention, redaction, and
+  encryption apply to it as to other events.
+- Zanei reads the microphone directly, so in some call apps what you say
+  while muted is transcribed too. In a browser call, sound from the browser's
+  other tabs and windows can end up in the transcript, including excluded
+  sites and private windows. The other people see nothing on their screens.
+  Telling them is your responsibility.
+- A call ends about 60 seconds after the app stops using the microphone, or
+  when the app quits. Pausing or excluding the app or site also stops a
+  transcription. When the recorder exits, the transcription stops with reason
+  `shutdown`; one the recorder could not close is closed as `interrupted` on
+  its next start.
+- `zanei meeting record <CALL_ID>` and `zanei meeting stop <CALL_ID>` start
+  and stop transcribing a call. `zanei meeting prepare` asks for the
+  permissions again and installs the speech model. `status --json` reports
+  the call and its transcription as `meeting`. The new `[meeting] locale`
+  setting chooses the speech language; without it, Zanei uses the first
+  supported language in the macOS preferred languages.
+- The microphone use of Zanei's own transcription helper is not recorded as
+  `audio_input`.
+- A `config.toml` that already lists `capture.sources` keeps its list. Add
+  `audio_input` and `transcript` to it to use these features.
 
 ## 0.7.0 — 2026-10-12
 
