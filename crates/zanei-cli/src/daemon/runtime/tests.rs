@@ -31,6 +31,7 @@ use crate::daemon::{
     permission_worker::{PermissionRequestPoll, PermissionRequestWorker},
     supervisor::EventTapStartGate,
 };
+use crate::daemon::{meeting::Meeting, pipeline::SharedStoreWriter};
 use crate::permissions::PermissionRequestOutcome;
 use zanei_collector::Capability;
 
@@ -241,7 +242,7 @@ fn typed_collector_failure_and_recovery_are_persisted_by_the_heartbeat() {
     let mut config_watcher =
         ConfigWatcher::new(directory.path().join("config.toml")).expect("config watcher");
     let mut pipeline =
-        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
+        Pipeline::store(&config, Arc::clone(&writer), Default::default(), None).expect("pipeline");
     let mut collectors = CollectorSet::new(&config);
     collectors
         .chrome
@@ -279,6 +280,7 @@ fn typed_collector_failure_and_recovery_are_persisted_by_the_heartbeat() {
         permission_request_worker: None,
         pending_permission_request: None,
         executable_guard: ExecutableGuard::new(directory.path().join("zanei")),
+        meeting: &mut off_meeting(&config, &directory, &writer),
     };
     daemon
         .publish_heartbeat_with_capabilities(None)
@@ -330,7 +332,7 @@ fn exclusion_reload_with_audio_input_running_rejudges_pending_bodies() {
     let mut config_watcher =
         ConfigWatcher::new(directory.path().join("config.toml")).expect("config watcher");
     let mut pipeline =
-        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
+        Pipeline::store(&config, Arc::clone(&writer), Default::default(), None).expect("pipeline");
     let mut collectors = CollectorSet::new(&config);
     if collectors.audio_input.is_none() {
         return; // Below macOS 14 there is no audio input collector to restart.
@@ -361,6 +363,7 @@ fn exclusion_reload_with_audio_input_running_rejudges_pending_bodies() {
         permission_request_worker: None,
         pending_permission_request: None,
         executable_guard: ExecutableGuard::new(directory.path().join("zanei")),
+        meeting: &mut off_meeting(&config, &directory, &writer),
     };
     // Typing in another app is pending in the pipeline when its body becomes excluded.
     daemon
@@ -527,7 +530,7 @@ fn three_missing_executable_checks_trigger_shutdown_and_clear_heartbeat() {
     let reader = StoreReader::open(&store_path).expect("store reader");
     let config = Config::from_toml("[capture]\nsources = []\n").expect("daemon config");
     let mut pipeline =
-        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
+        Pipeline::store(&config, Arc::clone(&writer), Default::default(), None).expect("pipeline");
     let mut collectors = CollectorSet::new(&config);
     let mut notifications = Vec::new();
 
@@ -646,7 +649,7 @@ fn stop_during_blocking_initialization_skips_startup_and_uses_shutdown_cleanup()
         ConfigWatcher::new(directory.path().join("config.toml")).expect("watcher");
     let mut collectors = CollectorSet::new(&config);
     let mut pipeline =
-        Pipeline::store(&config, Arc::clone(&writer), Default::default()).expect("pipeline");
+        Pipeline::store(&config, Arc::clone(&writer), Default::default(), None).expect("pipeline");
     let mut paused = false;
     let mut degraded = BTreeMap::new();
     let base_collector_failures = BTreeMap::new();
@@ -671,6 +674,7 @@ fn stop_during_blocking_initialization_skips_startup_and_uses_shutdown_cleanup()
         permission_request_worker: None,
         pending_permission_request: None,
         executable_guard: ExecutableGuard::new(directory.path().join("zanei")),
+        meeting: &mut off_meeting(&config, &directory, &writer),
     }
     .run(stop, None);
     pipeline.flush().expect("flush before inspecting startup");
@@ -694,4 +698,12 @@ fn stop_during_blocking_initialization_skips_startup_and_uses_shutdown_cleanup()
     assert_eq!(status.pid, None);
     assert_eq!(status.instance_id, None);
     assert_eq!(status.heartbeat_at, None);
+}
+
+/// A recorder without call transcription, as `transcript` is not a source in these tests.
+fn off_meeting(config: &Config, directory: &TempDir, writer: &SharedStoreWriter) -> Meeting {
+    let executable = directory.path().join("zanei");
+    Meeting::start(config, false, &executable, writer)
+        .expect("meeting")
+        .0
 }

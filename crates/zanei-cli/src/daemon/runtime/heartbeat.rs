@@ -60,6 +60,9 @@ impl ActiveDaemon<'_> {
         let mut degraded = self.degraded.clone();
         degraded.extend(self.pipeline.degraded()?);
         degraded.extend(collector_health.degraded);
+        if let Some(problem) = self.meeting.problem() {
+            degraded.insert("meeting".to_owned(), problem.to_owned());
+        }
         self.pipeline.heartbeat(DaemonState {
             pid: Some(i64::from(self.owner.pid)),
             started_at: Some(self.owner.started_at.clone()),
@@ -78,7 +81,8 @@ impl ActiveDaemon<'_> {
                 self.base_collector_failures,
                 &collector_health.collector_failures,
             ),
-            capabilities,
+            capabilities: capabilities
+                .map(|capabilities| capabilities.with_meeting(self.meeting.report())),
         })
     }
 }

@@ -107,6 +107,12 @@ pub struct StartArgs {
         help = "Exit when the parent closes stdin; requires --foreground"
     )]
     pub exit_on_stdin_eof: bool,
+    #[arg(
+        long,
+        requires = "foreground",
+        help = "Leave call consent to the parent, with call events on stdout; requires --foreground"
+    )]
+    pub host_events: bool,
 }
 
 #[derive(Debug, Args)]

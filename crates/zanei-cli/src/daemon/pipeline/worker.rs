@@ -14,6 +14,7 @@ use zanei_collector::RawEvent;
 use zanei_core::{
     normalize::{NormalizedEvent, Normalizer},
     privacy::{PairedUses, PendingEvent, PrivacyFilter},
+    schema::EventData,
     sink::{Sink, StreamSink},
     store::DaemonState,
 };
@@ -47,6 +48,7 @@ pub(super) struct Worker {
     gate: SourceGate,
     filter: PrivacyFilter,
     paired: PairedUses,
+    call_signals: Option<mpsc::Sender<RawEvent>>,
     normalizer: Normalizer,
     destination: Destination,
     batch_interval: Duration,
@@ -65,6 +67,7 @@ impl Worker {
         gate: SourceGate,
         filter: PrivacyFilter,
         paired: PairedUses,
+        call_signals: Option<mpsc::Sender<RawEvent>>,
         destination: Destination,
         batch_interval: Duration,
         dropped: Arc<AtomicU64>,
@@ -76,6 +79,7 @@ impl Worker {
             gate,
             filter,
             paired,
+            call_signals,
             normalizer: Normalizer::new(),
             destination,
             batch_interval,
@@ -191,6 +195,18 @@ impl Worker {
     }
 
     fn process(&mut self, raw: RawEvent) -> Result<(), DaemonError> {
+        // Calls are detected whether or not audio input is recorded; the detector filters.
+        if let Some(signals) = &self.call_signals
+            && matches!(
+                raw.data,
+                EventData::AudioInputStart(_)
+                    | EventData::AudioInputStop(_)
+                    | EventData::AppTerminate(_)
+            )
+            && signals.send(raw.clone()).is_err()
+        {
+            self.call_signals = None;
+        }
         if !self.gate.allows(&raw) {
             return Ok(());
         }

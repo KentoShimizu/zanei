@@ -58,6 +58,8 @@ pub enum MeetingUnavailable {
     LocaleUnsupported,
     /// `transcript` is not in `capture.sources`.
     SourceOff,
+    /// `zanei-meeting` is not next to the recorder's executable, or did not report its status.
+    HelperUnavailable,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

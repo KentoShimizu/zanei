@@ -127,9 +127,11 @@ impl CollectorSet {
         let capture_content = config.capture.content_snapshot;
         let capture_input = sources.contains(&CaptureSource::Input);
         let capture_browser = sources.contains(&CaptureSource::Browser);
-        // Below macOS 14 no API names the process using input, so nothing is recorded.
-        let capture_audio_input =
-            sources.contains(&CaptureSource::AudioInput) && AudioInputCollector::supported();
+        // Below macOS 14 no API names the process using input, so nothing is recorded. Calls
+        // are detected from it too; the gate stores its events only for `audio_input`.
+        let capture_audio_input = (sources.contains(&CaptureSource::AudioInput)
+            || sources.contains(&CaptureSource::Transcript))
+            && AudioInputCollector::supported();
         let browser_targets = required_browser_targets(&config.capture, &config.filter);
         let browser_required = !browser_targets.is_empty();
         let capture_ax = capture_window
@@ -468,6 +470,8 @@ impl SourceGate {
             Some(CaptureSource::Browser)
         } else if event_type.starts_with("audio_input.") {
             Some(CaptureSource::AudioInput)
+        } else if event_type.starts_with("transcript.") {
+            Some(CaptureSource::Transcript)
         } else if event_type.starts_with("content.") {
             return self.content_snapshot;
         } else {
