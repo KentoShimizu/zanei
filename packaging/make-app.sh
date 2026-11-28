@@ -10,7 +10,7 @@ readonly ENTITLEMENTS_PATH="${SCRIPT_DIRECTORY}/entitlements.plist"
 STAGING_DIRECTORY=""
 
 usage() {
-  echo "usage: $0 [--timestamp] <codesign-identity> [binary-path] [app-path]" >&2
+  echo "usage: $0 [--timestamp] <codesign-identity> [binary-path] [app-path] [helper-path]" >&2
 }
 
 cleanup() {
@@ -25,7 +25,7 @@ main() {
     timestamp=true
     shift
   fi
-  if (( $# < 1 || $# > 3 )); then
+  if (( $# < 1 || $# > 4 )); then
     usage
     return 2
   fi
@@ -33,12 +33,18 @@ main() {
   local -r identity="$1"
   local -r binary_path="${2:-${DEFAULT_BINARY_PATH}}"
   local -r app_path="${3:-${DEFAULT_APP_PATH}}"
+  # The zanei-meeting helper for call transcription; without it the bundle has none.
+  local -r helper_path="${4:-}"
   if [[ -z "${identity}" ]]; then
     echo "codesign identity must not be empty" >&2
     return 2
   fi
   if [[ ! -f "${binary_path}" || ! -x "${binary_path}" ]]; then
     echo "release binary is missing or not executable: ${binary_path}" >&2
+    return 1
+  fi
+  if [[ -n "${helper_path}" && ! -x "${helper_path}" ]]; then
+    echo "helper binary is missing or not executable: ${helper_path}" >&2
     return 1
   fi
   if [[ "${app_path##*/}" != "Zanei.app" ]]; then
@@ -61,8 +67,14 @@ main() {
   local -r executable_directory="${staged_app}/Contents/MacOS"
   mkdir -p -- "${executable_directory}"
   install -m 755 -- "${binary_path}" "${executable_directory}/zanei"
+  if [[ -n "${helper_path}" ]]; then
+    install -m 755 -- "${helper_path}" "${executable_directory}/zanei-meeting"
+  fi
   mkdir -p -- "${staged_app}/Contents/Resources"
   install -m 644 -- "${SCRIPT_DIRECTORY}/Zanei.icns" "${staged_app}/Contents/Resources/Zanei.icns"
+  mkdir -p -- "${staged_app}/Contents/Resources/ja.lproj"
+  install -m 644 -- "${SCRIPT_DIRECTORY}/ja.lproj/InfoPlist.strings" \
+    "${staged_app}/Contents/Resources/ja.lproj/InfoPlist.strings"
 
   cat > "${staged_app}/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -73,6 +85,8 @@ main() {
   <string>zanei</string>
   <key>CFBundleIdentifier</key>
   <string>dev.zanei.recorder</string>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
   <key>CFBundleName</key>
   <string>Zanei</string>
   <key>CFBundleIconFile</key>
@@ -87,6 +101,10 @@ main() {
   <true/>
   <key>NSAppleEventsUsageDescription</key>
   <string>Zanei reads Chrome and Safari URLs to record browser activity.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Used to transcribe your calls.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Used to transcribe the other side of your calls.</string>
 </dict>
 </plist>
 EOF
@@ -101,6 +119,11 @@ EOF
   )
   if [[ "${timestamp}" == true ]]; then
     codesign_arguments+=(--timestamp)
+  fi
+  # Nested code is signed before the bundle that seals it.
+  if [[ -n "${helper_path}" ]]; then
+    /usr/bin/codesign "${codesign_arguments[@]}" --identifier dev.zanei.meeting \
+      "${executable_directory}/zanei-meeting"
   fi
   /usr/bin/codesign "${codesign_arguments[@]}" "${staged_app}"
   /usr/bin/codesign --verify --strict --verbose=2 "${staged_app}"

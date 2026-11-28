@@ -22,3 +22,12 @@ jobs:
         run: cargo test --workspace
       - name: Enforce MCP read-only feature boundary
         run: cargo check -p zanei-mcp
+
+  meeting-helper:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build
+        run: swift build --package-path helpers/zanei-meeting -Xswiftc -warnings-as-errors
+      - name: Test
+        run: swift test --package-path helpers/zanei-meeting

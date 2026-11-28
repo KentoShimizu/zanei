@@ -1,0 +1,2 @@
+"NSMicrophoneUsageDescription" = "通話の文字起こしにマイクを使います。";
+"NSAudioCaptureUsageDescription" = "通話の文字起こしに相手の音声を使います。";

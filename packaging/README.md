@@ -49,6 +49,6 @@ ln -sfn "$HOME/.local/libexec/zanei/Zanei.app/Contents/MacOS/zanei" \
   "$HOME/.cargo/bin/zanei"
 ```
 
-`make-app.sh` reads the version reported by the compiled binary, writes it to both bundle version keys, signs the bundle with Hardened Runtime and `entitlements.plist`, and verifies the result. Its optional second and third positional arguments override the input binary and output app paths for release automation and tests. `--timestamp` enables the secure timestamp used by the release workflow.
+`make-app.sh` reads the version reported by the compiled binary, writes it to both bundle version keys, signs the bundle with Hardened Runtime and `entitlements.plist`, and verifies the result. Its optional second and third positional arguments override the input binary and output app paths for release automation and tests. The optional fourth is the `zanei-meeting` call-transcription helper (`swift build -c release --package-path helpers/zanei-meeting`), installed next to `zanei` and signed first with the same identity and entitlements; a bundle built without it reports transcription as `helper_unavailable`. `--timestamp` enables the secure timestamp used by the release workflow.
 
 An unbundled `cargo install` binary does not have the app bundle's TCC identity. It can retain the older behavior where permission rows are omitted and `tccutil reset ... dev.zanei.recorder` cannot address it. Never edit the TCC database or attempt to grant permissions programmatically.
