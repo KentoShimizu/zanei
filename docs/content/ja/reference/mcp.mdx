@@ -1,43 +1,43 @@
 ---
 title: MCP サーバ
-description: zanei mcp が公開する read-only な MCP（Model Context Protocol）サーバ — ツール・スキーマ・エラー・登録方法。
+description: zanei mcp が出す読み取り専用の MCP（Model Context Protocol）サーバのツール、出力、エラー、登録の方法。
 ---
 
-`zanei mcp` は記録された行動履歴を MCP クライアントへ公開します。対象は、ターミナル型 agent（Claude Code・Codex・opencode・Hermes Agent）と、CLI を実行できない chat クライアント（Claude Desktop）です。
+`zanei mcp` は、記録した行動の履歴を MCP クライアントに渡します。使うのは、ターミナルで動くエージェント（Claude Code、Codex、opencode、Hermes Agent）と、CLI を実行できないチャットのクライアント（Claude Desktop）です。
 
-ChatGPT は対象外です。ChatGPT のコネクタは remote HTTPS の MCP サーバしか受け付けませんが、`zanei mcp` は自らネットワーク接続を開かないローカルの stdio プロセスです。公開 URL へブリッジすればストアをネットワーク上に置くことになるため、OpenAI 系 agent には [Codex](/ja/agents/setup) を使ってください。agent が読み取った結果をどう扱うかは別の話です — [セキュリティ境界](#セキュリティ境界)を参照してください。
+ChatGPT では使えません。ChatGPT のコネクタはインターネット上の HTTPS の MCP サーバしか受け付けず、`zanei mcp` は自分ではネットワークにつながらないローカルの stdio のプロセスだからです。公開 URL につなぐとストアをネットワークに出すことになるので、OpenAI のモデルを使うなら [Codex](/ja/agents/setup) を使ってください。エージェントが読んだ結果をどう扱うかは[セキュリティの境界](#セキュリティ境界)を参照してください。
 
 | | |
 | --- | --- |
 | サーバ名 | `zanei` |
-| サーババージョン | `initialize` 結果の `serverInfo.version` は Zanei の build に使われた package version。`zanei --version` が示す version 番号と同じ |
-| 起動コマンド | `zanei mcp` |
-| トランスポート | stdio のみ（stdin/stdout 上の JSON-RPC 2.0）。ネットワークは一切使わない |
-| capability | `tools` のみ。`resources` / `prompts` は未提供（[将来拡張](#将来拡張)参照） |
+| サーバのバージョン | `initialize` の結果の `serverInfo.version`。Zanei をビルドしたときのパッケージのバージョンで、`zanei --version` の番号と同じ |
+| 起動するコマンド | `zanei mcp` |
+| 通信 | stdio だけ（stdin と stdout での JSON-RPC 2.0）。ネットワークは使わない |
+| 機能 | `tools` だけ。`resources` と `prompts` はない |
 
-サーバはローカルストアへの **read-only ビュー**です。記録デーモンとは独立プロセスで動き、記録の開始・停止も、[capture-time フィルタ](/ja/guides/filters)を含む設定の変更もできません。`query_events` の `app` / `bundle_id` は保存済みデータへの query-time の絞り込みであり、プライバシー境界ではありません。
+サーバはローカルのストアを読むだけです。記録のデーモンとは別のプロセスで動き、記録の開始や停止も、[記録するときのフィルタ](/ja/guides/filters)を含む設定の変更もできません。`query_events` の `app` と `bundle_id` は、保存済みのデータから結果を絞るだけです。何を記録するかには関係しません。
 
-時間表現・イベント型・イベントエンベロープの共通規約は、[CLI リファレンス](/ja/reference/cli#共通規約)と[イベントリファレンス](/ja/reference/events)に一致します。
+時間の書き方、イベント型、イベントの形は、[CLI リファレンス](/ja/reference/cli#共通規約)と[イベントリファレンス](/ja/reference/events)と同じです。
 
 ## ツール
 
-3 つのツールはすべて読み取り専用・副作用なしです。
+3 つのツールは、どれも読むだけで何も変えません。
 
 ### `get_timeline`
 
-指定範囲の LLM-ready タイムラインを返します。`zanei timeline` と等価。agent が最もよく呼ぶツールです。
+指定した範囲のタイムラインを返します。`zanei timeline` と同じで、エージェントがいちばんよく使うツールです。
 
 **入力**
 
 | パラメータ | 型 | 既定値 | 説明 |
 | --- | --- | --- | --- |
-| `since` | string | `"1h"` | 遡り開始。相対（`15m`・`2h`・`1d`）または RFC3339 |
-| `until` | string | `now` | 終了 |
-| `format` | `"markdown"` または `"structured"` | `"markdown"` | 出力の形 |
-| `token_budget` | integer | `4000` | 概算トークン上限（下限 34）。超過分は粒度を粗くして収める |
-| `granularity` | `"coarse"` または `"fine"` | `"coarse"` | セッション単位か操作単位か |
+| `since` | string | `"1h"` | 範囲の始まり。相対（`15m`、`2h`、`1d`）か RFC3339 |
+| `until` | string | `now` | 範囲の終わり |
+| `format` | `"markdown"` か `"structured"` | `"markdown"` | 出力の形 |
+| `token_budget` | integer | `4000` | おおよそのトークン数の上限（最小は 34）。収まらなければ、まとめ方を粗くする |
+| `granularity` | `"coarse"` か `"fine"` | `"coarse"` | セッションごとか、操作ごとか |
 
-**出力**（`format: "markdown"`）。以下は省略した例で、token estimate は生成された完全な content によって変わります。
+**出力**（`format: "markdown"`）。次は一部を省いた例です。`token_estimate` は、作られた内容全体で決まります。
 
 ```json
 {
@@ -49,22 +49,22 @@ ChatGPT は対象外です。ChatGPT のコネクタは remote HTTPS の MCP サ
 }
 ```
 
-`format: "structured"` の場合、結果は [CLI リファレンス](/ja/reference/cli#timeline)の `timeline --format json` と同一の `sessions[]` 構造です。result は `skipped_unknown_types` を含み、各 session は 0 を含めて常に `content_snapshots` を持ちます。`event_ids` は最大 100 件で、`event_ids_truncated` は常に出力されます。token budget をなお満たせない場合は session を削除する前に全 ID が省略されます。Markdown は snapshot 件数が 0 でない session だけ、activity の後に `Content snapshots: N` を追加します。snapshot 本文は inline しません。
+`format: "structured"` の結果は、[CLI リファレンス](/ja/reference/cli#timeline)の `timeline --format json` と同じ `sessions[]` の形です。結果には `skipped_unknown_types` が入ります。各セッションには、0 でも `content_snapshots` が入ります。`event_ids` は最大 100 件で、`event_ids_truncated` はいつも入ります。トークン数の上限に収まらないときは、セッションを削る前に ID をすべて省きます。Markdown では、snapshot が 1 件以上あるセッションだけ、行動の後に `Content snapshots: N` を出します。snapshot の本文はどちらにも入りません。
 
 ### `query_events`
 
-条件に合う生イベントを返します。`zanei query` と等価。粒度の細かい検証や、特定アプリ・型の抽出に使います。
+条件に合う生のイベントを返します。`zanei query` と同じです。細かく確かめたいときや、特定のアプリや型だけを取り出したいときに使います。
 
 **入力**
 
 | パラメータ | 型 | 既定値 | 説明 |
 | --- | --- | --- | --- |
-| `since` | string | `"15m"` | 遡り開始 |
-| `until` | string | `now` | 終了 |
-| `types` | string[] | `[]` | [イベント型](/ja/reference/events)。`browser.*` 等のワイルドカード可。空配列は通常 activity を返すが `content.*` は除外。`content.snapshot` または `content.*` を明示して取得 |
-| `app` | string | — | アプリ名で絞り込み |
-| `bundle_id` | string | — | バンドル ID で絞り込み |
-| `limit` | integer | `200` | 最大件数。有効範囲は 1〜1000 |
+| `since` | string | `"15m"` | 範囲の始まり |
+| `until` | string | `now` | 範囲の終わり |
+| `types` | string[] | `[]` | [イベント型](/ja/reference/events)。`browser.*` のようなワイルドカードも使える。空の配列ではふつうのイベントを返し、`content.*` は返さない。snapshot は `content.snapshot` か `content.*` を指定して取る |
+| `app` | string | — | アプリ名で絞る |
+| `bundle_id` | string | — | bundle ID で絞る |
+| `limit` | integer | `200` | 最大の件数。1〜1000 |
 
 **出力**
 
@@ -89,15 +89,15 @@ ChatGPT は対象外です。ChatGPT のコネクタは remote HTTPS の MCP サ
 }
 ```
 
-`limit` を超えた場合は `truncated: true`。`skipped_unknown_types` は、この binary が type を認識できず skip した store row の件数です。イベント内容は捕捉時点でプライバシー処理（secure field 除外・redaction）済みのものが格納されており、MCP 層で除外済みの情報が復元されることはありません。
+`limit` を超えたときは `truncated: true` です。`skipped_unknown_types` は、このバージョンが知らない型のために飛ばしたストアの行の数です。ストアには、記録するときにプライバシーの処理（パスワード欄などの除外と置き換え）を済ませた内容が入っています。MCP サーバが、除外した情報を戻すことはありません。
 
-Content snapshot は 1 件あたりテキストが 32 KiB まで、OCR による snapshot ではさらに `data.lines` の行配置が 64 KiB まで加わります（[イベントリファレンス](/ja/reference/events#field-の-byte-上限)）。他人が書いた message や document を含み得ます。明示的な type、狭い `since` / `until`、小さい `limit` でだけ取得してください。ユーザーの明示要求なしに本文を現在の task 外へ送ってはいけません。
+content snapshot は 1 件でテキストが最大 32 KiB あり、文字認識で読んだ snapshot には `data.lines` の配置がさらに最大 64 KiB 付きます（[イベントリファレンス](/ja/reference/events#フィールドの大きさの上限)）。ほかの人が書いたメッセージや文書も入ることがあります。型を指定し、`since` / `until` を狭くし、`limit` を小さくして取ってください。snapshot の本文を、いまの作業の外（PR、Issue、ほかのサービスなど）に書き写すのは、利用者が頼んだときだけにしてください。
 
 ### `get_status`
 
-agent 向けの軽量チェック：記録は動いているか。`zanei status` のサブセットです。
+記録が動いているかを、エージェントが手軽に確かめるためのツールです。`zanei status` の一部を返します。
 
-**入力**：なし（`{}`）
+**入力**: なし（`{}`）
 
 **出力**
 
@@ -118,30 +118,30 @@ agent 向けの軽量チェック：記録は動いているか。`zanei status`
 
 | フィールド | 意味 |
 | --- | --- |
-| `events_dropped` | 本来記録対象だったが、backpressure・queue full・切断などの配送障害で実際に失われたイベントの累計。app または window に帰属できず記録対象外となる入力と、crash / `SIGKILL` で失われた未 flush データは含まない |
-| `degraded` | component ごとの現在の collector / runtime 劣化状態。責任を持つ site の回復時に削除される。AX reason は現在の failure を安定した phase / kind で分類し、取得できる場合は native operation と数値 code、未解消の PID / operation site が複数ならその件数を報告する。成功時に削除するのは対応する site だけ |
-| `collector_failures` | collector ごとの累積処理失敗回数。非ゼロであることだけでは現在劣化中を意味しない |
-| `capture.content_snapshot` | 前面ウィンドウの content snapshot が有効か。snapshot が存在するのは `true` のときだけ。scope 詳細は CLI の `zanei filter show` で確認 |
-| `capture.ocr` | 文字認識フォールバックの状態。値と null の条件は [`zanei status --json`](/ja/reference/cli#status) の `capture.ocr` と同じで、`"on"`・`"off"`・`"unavailable"`・null のいずれか |
-| `permissions_ok` | heartbeat が新鮮な間は実行中 recorder 自身の権限判定。recorder 不在時はローカル probe の結果 |
+| `events_dropped` | 記録するはずだったのに、詰まり、キューのあふれ、接続の切断などで実際に失われたイベントの累計。アプリやウィンドウに結びつけられず記録の対象にならない入力と、クラッシュや `SIGKILL` で書き出せずに失われた分は含まない |
+| `degraded` | いまの collector や実行時の不調を、部品ごとに並べたもの。原因の箇所が回復すると消える。アクセシビリティの理由は、いまの失敗を決まった段階と種類で分け、分かれば macOS の操作名と数値のコードを入れ、解決していない PID と操作の箇所が 2 つ以上あればその数も入れる。成功したときに消すのは、対応する箇所だけ |
+| `collector_failures` | collector ごとの失敗回数の累計。0 でないだけでは、いま不調だとは限らない |
+| `capture.content_snapshot` | 前面のウィンドウの content snapshot が有効か。snapshot があるのは `true` のときだけ。範囲は CLI の `zanei filter show` で確かめる |
+| `capture.ocr` | 文字認識フォールバックの状態。値と null になる条件は [`zanei status --json`](/ja/reference/cli#status) の `capture.ocr` と同じで、`"on"`、`"off"`、`"unavailable"`、null のどれか |
+| `permissions_ok` | 生存報告が新しい間は、動いているレコーダー自身の権限の結果。レコーダーがいなければ、このプロセスで調べた結果 |
 
-`running: false` を見た agent は、推測で答えるのではなく「PC 操作履歴は現在記録されていない」とユーザーに伝えられます。
+`running: false` なら、エージェントは「いまは操作の履歴を記録していない」と利用者に伝えられます。
 
 ## エラー
 
-| 状況 | 挙動 |
+| 状況 | 動き |
 | --- | --- |
-| ストア未初期化 / 記録未実施 | `get_status` が `running: false` を返す（エラーにしない）。`get_timeline` / `query_events` は空結果 |
-| 権限不足による空 | 空結果。`get_status` の `permissions_ok: false` で判別可能 |
-| 暗号化されたストアの鍵を取得できない（鍵がない・一致しない・ログインキーチェーンがロック中・アクセス拒否） | 3 ツールとも JSON-RPC `-32603`（Internal error）と `store is locked: ...` のメッセージ。「記録なし」としては報告しない。ストアファイル自体がない場合は引き続き 1 行目の挙動 |
-| 不正な時間・範囲・イベント型pattern、1〜1000の範囲外の `limit`、34未満の `token_budget` など、ツール引数が不正 | JSON-RPC `-32602`（Invalid params） |
-| 設定・store・権限確認・timeline構築・serializeなどの内部処理に失敗 | JSON-RPC `-32603`（Internal error） |
+| ストアがない、まだ何も記録していない | `get_status` は `running: false` を返す（エラーにしない）。`get_timeline` と `query_events` は空の結果 |
+| 権限が足りずに空 | 空の結果。`get_status` の `permissions_ok: false` で見分けられる |
+| 暗号化したストアの鍵を取れない（鍵がない、合わない、ログインキーチェーンがロックされている、アクセスを断られた） | 3 つのツールとも、JSON-RPC の `-32603`（Internal error）と `store is locked: ...` のメッセージを返す。「記録なし」とは報告しない。ストアのファイルそのものがないときは 1 行目のとおり |
+| 引数が正しくない（時刻や範囲の書き方、イベント型の指定、1〜1000 の外の `limit`、34 より小さい `token_budget` など） | JSON-RPC の `-32602`（Invalid params） |
+| 中の処理に失敗した（設定、ストア、権限の確認、タイムラインの組み立て、出力の書き出しなど） | JSON-RPC の `-32603`（Internal error） |
 
-MCP サーバは記録の開始も権限付与も行いません。CLI で `zanei start` → 権限付与 → `zanei stop && zanei start` → `zanei doctor` の順に設定します。
+MCP サーバは記録を始めず、権限も付けません。CLI で `zanei start`、権限の許可、`zanei stop && zanei start`、`zanei doctor` の順に設定してください。
 
-## 登録方法
+## 登録の方法
 
-`zanei setup --agent <name>` が以下をすべて自動化します。クライアント別の手順は [agent セットアップ](/ja/agents/setup)を参照してください。stdio サーバ共通の JSON の形は次のとおりです。
+`zanei setup --agent <name>` が、下の登録をすべて行います。クライアントごとの手順は[エージェントの設定](/ja/agents/setup)を参照してください。stdio のサーバに共通の JSON の形は次のとおりです。
 
 ```json
 {
@@ -154,16 +154,8 @@ MCP サーバは記録の開始も権限付与も行いません。CLI で `zane
 }
 ```
 
-## 将来拡張
-
-現在は未提供です。いずれも同じ read-only ストアビューの上に増設され、記録デーモンへの書き込み権限は将来も追加されません。
-
-- **resources** — 直近タイムラインや現在の設定を read-only リソースとして公開（resources を好むクライアント向け）。
-- **prompts** — 「作業を再開する」定型プロンプトのサーバ提供。
-- **notifications** — 新規セッション検出時の push（需要が出れば）。
-
 ## セキュリティ境界
 
-- サーバ自体は外部送信を行いません（stdio のみ）。
-- ツール結果を受け取った agent がそれを LLM プロバイダへ送るのは **agent 側の責務**です。PC 操作履歴の機微性を踏まえ、同梱の skill ファイルは送信前に対象範囲を絞るよう agent に指示しています。
-- ストア内容は捕捉時点でプライバシー処理済みです。入力内容と content snapshot は別々の opt-in で、どちらも既定 off です。
+- サーバ自身は外にデータを送りません（stdio だけ）。
+- 受け取った結果を LLM の提供元に送るかは、**エージェントの側**が決めます。操作の履歴は機微な情報なので、同梱の skill のファイルは、送る前に範囲を絞るようエージェントに指示しています。
+- ストアの中身は、記録するときにプライバシーの処理を済ませています。入力内容と content snapshot は別々に有効にする設定で、どちらも既定ではオフです。

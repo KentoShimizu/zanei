@@ -1,11 +1,11 @@
 ---
 title: MCP server
-description: The read-only MCP (Model Context Protocol) server exposed by zanei mcp — tools, schemas, errors, and registration.
+description: Tools, output, errors, and registration of the read-only MCP (Model Context Protocol) server that zanei mcp runs.
 ---
 
-`zanei mcp` exposes recorded activity to MCP clients: terminal agents (Claude Code, Codex, opencode, Hermes Agent) and chat clients that cannot run the CLI (Claude Desktop), for which MCP is the integration path.
+`zanei mcp` gives recorded activity to MCP clients: terminal agents (Claude Code, Codex, opencode, Hermes Agent) and chat clients that cannot run the CLI (Claude Desktop).
 
-ChatGPT is not one of them. Its connectors accept only remote HTTPS MCP servers, while `zanei mcp` is a local stdio process that opens no network connection of its own. Bridging it to a public URL would put the store on the network, so use [Codex](/agents/setup) for OpenAI agents. What an agent does with the results it reads is a separate question — see [security boundary](#security-boundary).
+ChatGPT is not one of them. Its connectors accept only remote HTTPS MCP servers, while `zanei mcp` is a local stdio process that opens no network connection of its own. Bridging it to a public URL would put the store on the network, so use [Codex](/agents/setup) for OpenAI agents. For what an agent does with the results it reads, see [security boundary](#security-boundary).
 
 | | |
 | --- | --- |
@@ -13,9 +13,9 @@ ChatGPT is not one of them. Its connectors accept only remote HTTPS MCP servers,
 | Server version | `serverInfo.version` in the `initialize` result is the package version used to build Zanei, matching the version number shown by `zanei --version` |
 | Start command | `zanei mcp` |
 | Transport | stdio only (JSON-RPC 2.0 over stdin/stdout); no network access |
-| Capabilities | `tools` only; `resources` / `prompts` are not provided yet (see [future](#future-extensions)) |
+| Capabilities | `tools` only; there are no `resources` or `prompts` |
 
-**Role and boundary.** The server is a **read-only view** over the local store. It runs as an independent process from the recording daemon and cannot start or stop recording, and cannot change configuration, including the [capture-time filters](/guides/filters). The `app` / `bundle_id` arguments of `query_events` are query-time narrowing over already-stored data, not a privacy boundary.
+The server only reads the local store. It runs as an independent process from the recording daemon and cannot start or stop recording, and cannot change configuration, including the [capture-time filters](/guides/filters). The `app` / `bundle_id` arguments of `query_events` only narrow the results from stored data; they do not change what is recorded.
 
 Shared conventions (time expressions, event types, the event envelope) match the [CLI reference](/reference/cli#shared-conventions) and [event reference](/reference/events).
 
@@ -25,7 +25,7 @@ All three tools are read-only and side-effect free.
 
 ### `get_timeline`
 
-Returns the LLM-ready timeline for a range. Equivalent to `zanei timeline`, and the tool agents call most.
+Returns the timeline for a range. Equivalent to `zanei timeline`, and the tool agents call most.
 
 **Input**
 
@@ -91,7 +91,7 @@ Returns raw events matching the given conditions. Equivalent to `zanei query`. F
 
 `truncated: true` when `limit` was exceeded. `skipped_unknown_types` counts stored rows skipped because this binary does not recognize their type. Event contents are privacy-processed at capture time (secure-field exclusion, redaction); the MCP layer does not add back anything that was excluded.
 
-Content snapshots can be as large as 32 KiB of text, plus up to 64 KiB of line layout in `data.lines` for OCR snapshots (see the [event reference](/reference/events#field-size-limits)), and may contain messages or documents written by other people. Request them only with an explicit type, a narrow `since`/`until` range, and a small `limit`. Do not send their bodies outside the current task unless the user explicitly asks.
+Content snapshots can be as large as 32 KiB of text, plus up to 64 KiB of line layout in `data.lines` for OCR snapshots (see the [event reference](/reference/events#field-size-limits)), and may contain messages or documents written by other people. Request them only with an explicit type, a narrow `since`/`until` range, and a small `limit`. Copy snapshot bodies outside the current task (into a PR, an issue, or another service) only when the user asks.
 
 ### `get_status`
 
@@ -125,7 +125,7 @@ Lightweight check for agents: is recording running? A subset of `zanei status`.
 | `capture.ocr` | Text-recognition fallback state, with the same values and null conditions as `capture.ocr` in [`zanei status --json`](/reference/cli#status): `"on"`, `"off"`, `"unavailable"`, or null |
 | `permissions_ok` | The running recorder's own permission result while its heartbeat is fresh; a local probe when no recorder is running |
 
-An agent that sees `running: false` can tell the user that activity is not currently being recorded, instead of answering from nothing.
+An agent that sees `running: false` can tell the user that activity is not currently being recorded.
 
 ## Errors
 
@@ -153,14 +153,6 @@ The MCP server does not start recording or grant permissions. Use the CLI's star
   }
 }
 ```
-
-## Future extensions
-
-Not provided today; all would sit on the same read-only store view, and write access to the recording daemon is out of scope:
-
-- **resources** — the recent timeline and current configuration as read-only MCP resources (some clients prefer resources over tools).
-- **prompts** — a server-provided "resume my work" prompt template.
-- **notifications** — push on new-session detection, if demand appears.
 
 ## Security boundary
 

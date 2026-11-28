@@ -32,7 +32,7 @@ zanei filter exclude-site add example.com
 
 These are capture-time filters: matching events are discarded before being written, so there is nothing to clean up afterwards. Password managers are excluded by default. See [filters](/guides/filters).
 
-## I opted in — does typed text get captured in Electron and other Chromium apps?
+## I opted in. Is typed text captured in Electron and other Chromium apps?
 
 Usually yes, in Electron apps such as Claude, Slack, and VS Code, and in Chromium-based apps that
 are not Electron. These apps build their accessibility tree only once an assistive client asks for
@@ -89,11 +89,11 @@ It has the same tables as the live store and opens in `sqlite3`, DB Browser for 
 
 ## How is this different from ChatGPT's Computer History?
 
-The idea is the same: your activity becomes context for an AI. The architecture is different. Zanei is open source, stores data locally only, does no cloud processing, and is not tied to one assistant (CLI / skill / MCP). It stops at structured, LLM-ready data and leaves interpretation to whatever agent you connect.
+The idea is the same: your activity becomes context for an AI. The architecture is different. Zanei is open source, stores data locally only, does no cloud processing, and is not tied to one assistant (CLI / skill / MCP). It returns structured data and leaves interpretation to whatever agent you connect.
 
 ## Does it work on Windows or Linux?
 
-Not yet. The event schema is OS-independent by design, and collectors for Windows (UI Automation) and Linux (AT-SPI2/evdev, X11 first) are on the roadmap. Today, Zanei is macOS only.
+Not yet. Today, Zanei is macOS only. The event schema is OS-independent by design, and collectors for Windows (UI Automation) and Linux (AT-SPI2/evdev, X11 first) are on the roadmap.
 
 ## Can I use it on a work machine?
 
@@ -101,7 +101,7 @@ Zanei records your own activity on your own machine. If the machine is employer-
 
 ## I granted a permission but `doctor` still says `denied`
 
-Toggling a permission sometimes requires the recorded process to restart before macOS reports it correctly. Run `zanei stop && zanei start`, then `zanei doctor` again. After `tccutil reset`, tccd may suppress permission dialogs until macOS is restarted; this behavior has been confirmed on physical hardware. If you built from source, remember that permissions bind to the signing identity, so a rebuilt binary may need re-granting (see [permissions](/guides/permissions#permissions-and-code-signing)).
+Toggling a permission sometimes requires the recorded process to restart before macOS reports it correctly. Run `zanei stop && zanei start`, then `zanei doctor` again. After `tccutil reset`, macOS may not show permission dialogs again until it is restarted. If you built from source, remember that permissions bind to the signing identity, so a rebuilt binary may need re-granting (see [permissions](/guides/permissions#permissions-and-code-signing)).
 
 ## `zanei start` exits with code 3. Is the recorder running?
 
@@ -153,11 +153,13 @@ After `brew upgrade`, run `zanei stop && zanei start` to switch the recorder to 
 
 ## What happens to my data after upgrading?
 
-Zanei 0.3.0 and later encrypt the store. A store written by 0.2.x or earlier is plaintext SQLite, and the recorder never rewrites such a file. On the first `zanei start` after upgrading it renames the old store to `store.sqlite.plaintext-<timestamp>` next to the new, encrypted `store.sqlite`, creates that new store at schema version 7, and logs `zanei: kept the previous plaintext store as …`. Every read (`zanei query`, `zanei timeline`, `zanei export`, and the MCP server) returns the events from both files as one history, so nothing recorded before the upgrade disappears from your timeline. `zanei status` lists the set-aside file under `store.retired_plaintext`.
+Recorded events are kept. On the first start after an upgrade, the recorder migrates the store in place to the new version's format, keeping events and daemon state such as the pause and the counters. An upgrade from a release before 0.4.0 also discards the permission snapshot, which the recorder probes again.
 
-The set-aside file stays plaintext. It only holds events older than the moment it was set aside, so the recorder deletes it as soon as that moment leaves the retention window (`output.retention_hours`, 48 hours by default); a longer retention keeps it longer, a shorter one removes it sooner. Until then, events inside it that leave the window are purged from it on the same schedule as the live store. An active `zanei pause` and the event counters carry over to the new store. `zanei purge --all` deletes it immediately, and so does deleting the file yourself. Upgrading an encrypted 0.3.x store to 0.4.0 migrates it in place to schema version 7, preserving events and daemon state while discarding only the permission snapshot that the recorder can probe again.
+The migration only goes forward. Older releases cannot read a migrated store, and releases before 0.7.0 cannot read the `v: 4` content snapshots that later releases write. If you may go back to an older release, back up the store before upgrading and restore that backup when you go back. Never change the store's schema version by hand.
 
-Store migrations are forward-only. If you may need to roll back, keep a backup from before the upgrade. Restore that backup when rolling back; never change the schema version metadata by hand.
+The store has been encrypted since 0.3.0. A store written by 0.2.x or earlier is plaintext SQLite, and the recorder never rewrites such a file. On the first `zanei start` after upgrading it renames the old store to `store.sqlite.plaintext-<timestamp>` next to the new, encrypted `store.sqlite`, and logs `zanei: kept the previous plaintext store as …`. Every read (`zanei query`, `zanei timeline`, `zanei export`, and the MCP server) returns the events from both files as one history, so nothing recorded before the upgrade disappears from your timeline. `zanei status` lists the set-aside file under `store.retired_plaintext`.
+
+The set-aside file stays plaintext. It only holds events older than the moment it was set aside, so the recorder deletes it as soon as that moment leaves the retention window (`output.retention_hours`, 48 hours by default); a longer retention keeps it longer, a shorter one removes it sooner. Until then, events inside it that leave the window are purged from it on the same schedule as the live store. An active `zanei pause` and the event counters carry over to the new store. `zanei purge --all` deletes it immediately, and so does deleting the file yourself.
 
 ## `zanei start` fails with `Bootstrap failed: 5: Input/output error`
 
@@ -167,8 +169,8 @@ If `zanei start` reports `error: daemon operation failed: /bin/launchctl failed 
 
 Check in this order:
 
-1. `zanei status` — is it `running`? If not: `zanei start`.
-2. `zanei doctor` — are permissions OK? (Missing permissions exit with code 3.)
+1. `zanei status`: is it `running`? If not, run `zanei start`.
+2. `zanei doctor`: are permissions OK? (Missing permissions exit with code 3.)
 3. Is the range right? `timeline` defaults to the last hour; try `--since 24h`.
 4. Are [filters](/guides/filters) in allow-list mode? `zanei filter show` displays the active mode.
 
@@ -195,7 +197,7 @@ zanei config set capture.text_content true
 zanei stop && zanei start
 ```
 
-In 0.3.0, Safari, Firefox, Brave, Edge, Vivaldi, and Arc are outside the default text-content scope even for upgraded configurations. Their body fields stay null while events and non-content facts remain. Run `zanei filter show` before changing those defaults.
+Safari, Firefox, Brave, Edge, Vivaldi, and Arc are outside the default text-content scope. Their body fields stay null while events and non-content facts remain. Run `zanei filter show` before changing those defaults.
 
 If Chrome body fields remain null while content capture is enabled, run `zanei doctor` and inspect `COLLECTOR HEALTH`. A current `chrome` reason identifies an active collector problem; `COLLECTOR FAILURES` alone is only cumulative history. See [diagnosing recorder problems](/guides/recording#diagnosing-recorder-problems) for the persistent daemon logs and recovery rules.
 

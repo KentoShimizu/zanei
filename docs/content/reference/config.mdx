@@ -1,6 +1,6 @@
 ---
 title: Configuration
-description: The config.toml schema — capture sources, filters, output, and retention.
+description: The config.toml keys for capture sources, filters, output, and retention.
 ---
 
 Configuration lives in a single TOML file:
@@ -67,7 +67,7 @@ call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.
 # locale = "ja-JP"              # absent: the first supported language in the macOS preferred languages
 ```
 
-There is no egress-related setting; external transmission does not exist as a feature.
+There is no setting for sending data out, because Zanei has no feature that sends it.
 
 ## Validation
 
@@ -100,7 +100,7 @@ Validation runs after omitted settings are filled with their defaults. Only the 
 
 Capture-time filters apply **before** writing. There are three scopes: `[filter]` for all events, `[filter.text_content]` for typed/copied bodies, and `[filter.content_snapshot]` for snapshot events. For each app or website axis, a non-empty `include_only_*` list selects only mode; otherwise the scope uses exclude mode. `exclude_*` always wins.
 
-The evaluation order is built-in exclusions, `[filter]` apps and websites, `[filter.text_content]`, then `[filter.content_snapshot]`. Falling outside the text-content scope keeps the event and facts but sets body fields to null, as if `capture.text_content` were false in that window. Falling outside the snapshot scope prevents `content.snapshot` from being created. Website rules apply to Chrome and Safari. See the [filters guide](/guides/filters); manage lists with [`zanei filter`](/reference/cli#filter) rather than editing by hand.
+The evaluation order is built-in exclusions, `[filter]` apps and websites, `[filter.text_content]`, then `[filter.content_snapshot]`. Falling outside the text-content scope keeps the event and facts but sets body fields to null, as if `capture.text_content` were false in that window. Falling outside the snapshot scope prevents `content.snapshot` from being created. Website rules apply to Chrome and Safari. See the [filters guide](/guides/filters), and manage the lists with [`zanei filter`](/reference/cli#filter).
 
 | Key | Default | Description |
 | --- | --- | --- |
@@ -112,10 +112,6 @@ The evaluation order is built-in exclusions, `[filter]` apps and websites, `[fil
 
 The nested scopes use the same four list names. Their defaults and behavior are shown above. The daemon watches all three filter scopes at roughly 2-second intervals, so changes apply within a few seconds with no daemon restart.
 
-:::warning[0.3.0 behavior change]
-The new default `[filter.text_content].exclude_apps` applies even when an existing 0.2.x configuration already has `capture.text_content = true`. Bodies from Safari, Firefox, Brave, Edge, Vivaldi, and Arc become null by default; events and non-content facts remain.
-:::
-
 ## `[filter.capture_policy]`
 
 An optional table for an application that embeds the recorder. It is written by that application
@@ -123,8 +119,8 @@ or by hand: `config init` never writes it, and `config set` and `filter` never t
 configuration without it behaves exactly as described above, and adding it does not change the
 meaning of any key above.
 
-**App selection is the same for everyone.** Which applications are recorded is decided by
-`filter.exclude_apps` and `filter.include_only_apps` — the lists managed with
+App selection is the same for everyone. Which applications are recorded is decided by
+`filter.exclude_apps` and `filter.include_only_apps`, the lists managed with
 [`zanei filter exclude-app`](/reference/cli#filter) and `zanei filter only-app`. `capture_policy`
 adds only what those lists cannot express: browser URL rules and IDE file rules.
 
@@ -152,9 +148,9 @@ up by the daemon's config watch within a few seconds; no restart is needed.
 | `browser.mode` | yes | `off` denies Chrome and Safari outright, `all_sites` allows any resolved URL, `rules` consults the lists below |
 | `browser.default_policy` | yes | `allow` or `block` for a resolved URL that matches no rule under `mode = "rules"` |
 | `browser.on_url_unavailable` | yes | `allow` or `block` when no `http`/`https` URL with a host could be bound to the window |
-| `browser.block_auth` | yes | Block URLs that name a representative sign-in, sign-up, OAuth, or password-reset segment in the host's leading label, the path, or the fragment. One trailing file extension is dropped first, so `/login.html` counts as `/login`. It is a URL pattern, not detection of every authentication screen: `/docs/oauth` and the anchor `#login` match too, while `/login-guide` does not |
+| `browser.block_auth` | yes | Block URLs that name a representative sign-in, sign-up, OAuth, or password-reset segment in the host's leading label, the path, or the fragment. One trailing file extension is dropped first, so `/login.html` counts as `/login`. It matches URL patterns only, so `/docs/oauth` and the anchor `#login` match too, while `/login-guide` does not |
 | `browser.block_payments` | yes | Block URLs that name `checkout`, `payment`, `payments`, `billing`, `subscription`, or `subscriptions` in the same three places and under the same rules, so `checkout.vendor.example` is blocked and `/checkout-history` is not |
-| `browser.allow_list`, `browser.block_list` | yes | Arrays of `{ host, path_prefix, match_subdomains }`. `block_list` wins over `allow_list` and over `mode = "all_sites"`. `host` must already be canonical — the exact form `URL.hostname` produces, so lowercase ASCII/IDNA (`xn--r8jz45g.xn--zckzah`, not `例え.テスト`), no port, no trailing dot, IPv6 in brackets. `path_prefix` is a literal, case-sensitive prefix with no surrounding whitespace |
+| `browser.allow_list`, `browser.block_list` | yes | Arrays of `{ host, path_prefix, match_subdomains }`. `block_list` wins over `allow_list` and over `mode = "all_sites"`. `host` must be written in the exact form `URL.hostname` produces: lowercase ASCII/IDNA (`xn--r8jz45g.xn--zckzah`, not `例え.テスト`), no port, no trailing dot, IPv6 in brackets. `path_prefix` is a literal, case-sensitive prefix with no surrounding whitespace |
 | `ide.block_env_files` | yes | Block capture in `Cursor`, `Visual Studio Code`, and `Code` when the window title names a `.env` file. `.env.example` and similar are not blocked |
 | `ide.on_file_name_unavailable` | yes | `allow` or `block` when no file name can be read from the window title |
 
@@ -185,7 +181,7 @@ block_env_files = true
 on_file_name_unavailable = "block"
 ```
 
-The same policy in only mode — the user picked the two apps to record:
+The same policy in only mode, where the user picked the two apps to record:
 
 ```toml config.toml
 [filter]
