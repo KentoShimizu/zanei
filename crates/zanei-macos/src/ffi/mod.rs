@@ -3,6 +3,7 @@
 pub(crate) mod activity;
 pub(crate) mod app_directory;
 pub(crate) mod applescript;
+pub(crate) mod audio_process;
 pub(crate) mod ax;
 pub(crate) mod eventtap;
 pub(crate) mod geometry;

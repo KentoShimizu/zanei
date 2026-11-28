@@ -430,6 +430,7 @@ fn run_ax_loop(
                     );
                     publish_focus_transition(snapshot_trigger_publisher, Some(transition));
                 }
+                WorkspaceEvent::WillSleep => {}
             }
         }
         for click in click_receiver

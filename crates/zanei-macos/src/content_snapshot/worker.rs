@@ -222,7 +222,9 @@ fn service_lifecycle(
                 state.terminate_pid(app.pid);
             }
             WorkspaceEvent::DidWake => scheduler.did_wake(),
-            WorkspaceEvent::Activated(_) | WorkspaceEvent::Launched(_) => {}
+            WorkspaceEvent::Activated(_)
+            | WorkspaceEvent::Launched(_)
+            | WorkspaceEvent::WillSleep => {}
         }
     }
 }
