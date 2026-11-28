@@ -51,6 +51,7 @@ fn worker(filter: FilterConfig) -> (Worker, SyncSender<RawEvent>, Arc<Mutex<Writ
         ),
         PrivacyFilter::new(filter),
         PairedUses::default(),
+        None,
         destination,
         Duration::from_secs(60),
         Arc::new(AtomicU64::new(0)),

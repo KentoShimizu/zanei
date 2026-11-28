@@ -4,6 +4,7 @@ mod collectors;
 mod control;
 mod executable_guard;
 mod main_thread;
+mod meeting;
 mod ownership;
 mod permission_worker;
 mod pipeline;

@@ -69,10 +69,13 @@ impl HelperFailure {
     }
 }
 
-/// The single line `zanei-meeting status` prints.
+/// The single line `zanei-meeting status [--locale <LOCALE>]` prints.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HelperStatus {
+    /// The speech locale: `--locale` when given, else the first macOS preferred language the
+    /// transcriber supports. The recorder starts transcription and records calls with it.
+    pub locale: String,
     pub os_supported: bool,
     pub transcriber_available: bool,
     pub locale_status: LocaleStatus,
@@ -179,6 +182,7 @@ mod tests {
     #[test]
     fn availability_reports_the_blocking_condition_before_fixable_ones() {
         let ready = HelperStatus {
+            locale: "ja-JP".to_owned(),
             os_supported: true,
             transcriber_available: true,
             locale_status: LocaleStatus::Installed,

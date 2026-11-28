@@ -32,6 +32,7 @@ pub fn start(
     paths: &Paths,
     foreground: bool,
     exit_on_stdin_eof: bool,
+    host_events: bool,
     paused: bool,
     quiet: bool,
     json: bool,
@@ -54,6 +55,7 @@ pub fn start(
             &paths.store,
             DaemonMode::Foreground,
             exit_on_stdin_eof,
+            host_events,
         )?;
         return Ok(EXIT_SUCCESS);
     }
@@ -143,7 +145,7 @@ fn restart_background(paths: &Paths) -> Result<u8, CliError> {
     if stop_exit == EXIT_SUCCESS {
         // The store carries any pause this start requested, so the restart does
         // not repeat the request.
-        start(paths, false, false, false, true, false)
+        start(paths, false, false, false, false, true, false)
     } else {
         Ok(stop_exit)
     }

@@ -74,7 +74,7 @@ fn is_built_in_exclusion(app: &App, key: &str) -> bool {
     }
 }
 
-fn domain_matches(host: &str, configured_domain: &str) -> bool {
+pub(crate) fn domain_matches(host: &str, configured_domain: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     let domain = configured_domain.trim_end_matches('.').to_ascii_lowercase();
     if domain.is_empty() || host.len() < domain.len() || !host.ends_with(&domain) {

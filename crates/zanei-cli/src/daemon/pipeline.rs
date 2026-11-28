@@ -47,17 +47,19 @@ pub(crate) struct Pipeline {
 
 impl Pipeline {
     /// `open_uses` are the audio input uses the store records as open; their stops pass.
+    /// `call_signals` receives every audio input and app termination event before the gate.
     pub(crate) fn store(
         config: &Config,
         writer: SharedStoreWriter,
         open_uses: PairedUses,
+        call_signals: Option<mpsc::Sender<RawEvent>>,
     ) -> Result<Self, DaemonError> {
         let store_health = Arc::new(Mutex::new(StoreHealth::Healthy));
         let destination = Destination::Store(Box::new(StoreDestination::new(
             writer,
             Arc::clone(&store_health),
         )));
-        Self::spawn(config, destination, store_health, open_uses)
+        Self::spawn(config, destination, store_health, open_uses, call_signals)
     }
 
     pub(crate) fn stream(
@@ -69,6 +71,7 @@ impl Pipeline {
             Destination::Stream(StreamSink::new(writer)),
             Arc::new(Mutex::new(StoreHealth::Healthy)),
             PairedUses::default(),
+            None,
         )
     }
 
@@ -77,6 +80,7 @@ impl Pipeline {
         destination: Destination,
         store_health: Arc<Mutex<StoreHealth>>,
         open_uses: PairedUses,
+        call_signals: Option<mpsc::Sender<RawEvent>>,
     ) -> Result<Self, DaemonError> {
         let (raw_sender, raw_receiver) = mpsc::sync_channel(COLLECTOR_CHANNEL_CAPACITY);
         let (control_sender, control_receiver) = mpsc::channel();
@@ -96,6 +100,7 @@ impl Pipeline {
                     gate,
                     filter,
                     open_uses,
+                    call_signals,
                     destination,
                     batch_interval,
                     worker_dropped,
@@ -127,7 +132,13 @@ impl Pipeline {
             writer,
             Arc::clone(&store_health),
         )));
-        Self::spawn(config, destination, store_health, PairedUses::default())
+        Self::spawn(
+            config,
+            destination,
+            store_health,
+            PairedUses::default(),
+            None,
+        )
     }
 
     #[cfg(test)]
@@ -441,7 +452,7 @@ on_file_name_unavailable = "block"
         ));
         // Safari's use was left open in the store by the previous recorder.
         let restored = PairedUses::new([&app("Safari")]);
-        let mut pipeline = Pipeline::store(&config, writer, restored).expect("pipeline");
+        let mut pipeline = Pipeline::store(&config, writer, restored, None).expect("pipeline");
         for raw in [
             // An allowed site: the start is stored, and so is its stop.
             start(
@@ -507,7 +518,8 @@ on_file_name_unavailable = "block"
         let writer = Arc::new(Mutex::new(
             StoreWriter::open(store.path()).expect("store writer"),
         ));
-        let mut pipeline = Pipeline::store(&config, writer, Default::default()).expect("pipeline");
+        let mut pipeline =
+            Pipeline::store(&config, writer, Default::default(), None).expect("pipeline");
 
         pipeline
             .sender()
@@ -520,6 +532,34 @@ on_file_name_unavailable = "block"
             .status()
             .expect("store status");
         assert_eq!(status.events_captured, 1);
+    }
+
+    #[test]
+    fn call_signals_reach_the_detector_before_the_source_gate() {
+        // Transcription detects calls from audio input that is not itself recorded.
+        let mut config = Config::default();
+        config.capture.sources = vec![CaptureSource::Transcript];
+        let store = NamedTempFile::new().expect("temporary store");
+        let writer = Arc::new(Mutex::new(
+            StoreWriter::open(store.path()).expect("store writer"),
+        ));
+        let (signals, detector) = std::sync::mpsc::channel();
+        let mut pipeline =
+            Pipeline::store(&config, writer, Default::default(), Some(signals)).expect("pipeline");
+        for data in [
+            EventData::AudioInputStart(EmptyData {}),
+            EventData::AppTerminate(EmptyData {}),
+            EventData::WindowFocus(EmptyData {}),
+        ] {
+            pipeline
+                .sender()
+                .send(raw(data.event_type(), data))
+                .expect("event");
+        }
+        pipeline.shutdown().expect("shutdown");
+
+        let tapped: Vec<_> = detector.try_iter().map(|raw| raw.event_type).collect();
+        assert_eq!(tapped, ["audio_input.start", "app.terminate"]);
     }
 
     #[test]

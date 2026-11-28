@@ -30,6 +30,7 @@ use super::{
     collectors::{CollectorSet, merge_collector_failures, recorded_audio_input_uses},
     executable_guard::{ExecutableGuard, executable_shutdown_requested},
     main_thread,
+    meeting::Meeting,
     permission_worker::{PermissionRequestPoll, PermissionRequestWorker},
     pipeline::{Pipeline, SharedStoreWriter},
     runtime_support::{
@@ -74,6 +75,7 @@ pub fn run_daemon(
     store_path: &Path,
     mode: DaemonMode,
     exit_on_stdin_eof: bool,
+    host_events: bool,
 ) -> Result<(), DaemonError> {
     let parent_stdin = if exit_on_stdin_eof {
         Some(StdinEofWatcher::start_required()?)
@@ -82,8 +84,7 @@ pub fn run_daemon(
     };
     let config = Config::load(config_path)?;
     let mut config_watcher = ConfigWatcher::new(config_path.to_owned())?;
-    let executable_guard =
-        ExecutableGuard::new(crate::executable::current().map_err(DaemonError::CurrentExecutable)?);
+    let executable = crate::executable::current().map_err(DaemonError::CurrentExecutable)?;
     ensure_store_parent(store_path)?;
     restrict_store_permissions(store_path)?;
     let started_at = format_timestamp(OffsetDateTime::now_utc());
@@ -138,7 +139,8 @@ pub fn run_daemon(
     )?;
     let writer = Arc::new(Mutex::new(writer));
     let paired = PairedUses::new(&open_uses);
-    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired)?;
+    let (mut meeting, tap) = Meeting::start(&config, host_events, &executable, &writer)?;
+    let mut pipeline = Pipeline::store(&config, Arc::clone(&writer), paired, tap)?;
     let mut paused = false;
     let _main_thread_observers = main_thread_observers;
     main_thread::run(main_run_loop, "daemon-runtime", move || {
@@ -163,7 +165,8 @@ pub fn run_daemon(
             initial_input_monitoring_status,
             permission_request_worker: Some(permission_request_worker),
             pending_permission_request: None,
-            executable_guard,
+            executable_guard: ExecutableGuard::new(executable),
+            meeting: &mut meeting,
         }
         .run(signals.stop_flag(), parent_stdin.as_ref());
 
@@ -346,6 +349,7 @@ struct ActiveDaemon<'a> {
     permission_request_worker: Option<PermissionRequestWorker>,
     pending_permission_request: Option<BTreeSet<Capability>>,
     executable_guard: ExecutableGuard,
+    meeting: &'a mut Meeting,
 }
 
 impl ActiveDaemon<'_> {
@@ -395,14 +399,17 @@ impl ActiveDaemon<'_> {
             self.sync_store_intake()?;
             if last_pause_poll.elapsed() >= PAUSE_POLL_INTERVAL {
                 self.update_pause_state()?;
+                self.meeting.serve(self.writer)?;
                 last_pause_poll = Instant::now();
             }
+            self.meeting.tick(Instant::now());
             let now = OffsetDateTime::now_utc();
             if last_config_poll.elapsed() >= CONFIG_WATCH_INTERVAL {
                 let retention_promoted = match self.config_watcher.reload_if_changed() {
                     Ok(Some(config)) => {
                         let previous_capabilities = self.collectors.required_capabilities();
                         self.replace_filter(&config.filter)?;
+                        self.meeting.reconfigure(&config);
                         queue_permission_expansion(
                             &previous_capabilities,
                             &self.collectors.required_capabilities(),
@@ -494,6 +501,7 @@ impl ActiveDaemon<'_> {
             }
             _ => {}
         }
+        self.meeting.set_paused(*self.paused);
         Ok(())
     }
 

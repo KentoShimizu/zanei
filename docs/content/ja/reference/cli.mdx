@@ -234,6 +234,7 @@ zanei start --paused     # 記録を停止した状態で起動し、`zanei resu
 | --- | --- |
 | `--foreground` | デーモン化せず前面で実行 |
 | `--paused` | 記録を停止した状態で recorder を起動する。解除は [`resume`](#resume) |
+| `--host-events` | `--foreground` が必要。検知した通話の文字起こしの確認を Zanei でなく親プロセス（host）が出す。recorder は stdout に [host への出来事](#host-への出来事) を書く |
 
 `--paused` は recorder プロセスが存在するより前に pause をストアへ記録するため、起動から後続の
 [`pause`](#pause) までの間にイベントが捕捉される窓はありません。recorder は store lock を獲得する
@@ -246,6 +247,27 @@ pause の唯一の source of truth はストアです。`--paused` は launch ag
 行える最も強い pause — であるため、ストアに既にある pause が弱められることはありません。
 他の recorder が既にストアを所有している場合、`--paused` はその recorder の pause 状態を変更せず
 **終了コード 1** で失敗します。
+
+### host への出来事
+
+`--host-events` を付けると、stdout にはこの行（1 行 1 JSON）だけが出ます。`transcript` が
+[記録の源](/ja/reference/config#capture) にあるとき、`meeting.call_apps` の app、または
+`meeting.call_sites` の host（サブドメインを含む）を開いた Chrome か Safari が、マイクを 5 秒続けて
+使うと通話になります。filter の除外、一時停止中、別の通話を確認中、[`status --json`](#status) の
+`meeting.availability` が `available` でない、のどれでもなければ確認を求めます。host は
+[`meeting record`](#meeting) で答えます。
+
+```json
+{"type":"call_detected","call_id":"call_01JD…","app":{"name":"zoom.us","bundle_id":"us.zoom.xos"},"site":null,"expires_at":"2026-11-28T01:04:03.000Z"}
+{"type":"call_closed","call_id":"call_01JD…","reason":"expired"}
+{"type":"record_refused","call_id":"call_01JD…","reason":"busy"}
+```
+
+`site` はブラウザでの通話なら会議サイトの host です。`call_closed` は確認を消します。`expired`
+（120 秒）のあとも通話は続き `record` は通ります。`call_ended`（マイクを 60 秒使っていない、または
+app が終了した）、`paused`、`excluded` のあとは通話は終わりです。`record_refused` の理由は
+`not_active`、`excluded`、`paused`、`busy`、`permission_missing`、`unavailable`。通話は recorder と
+一緒に終わります。
 
 recorder が生存を報告した後、バックグラウンド `start` は権限 snapshot が Pending の間、1 秒間隔で最大 20 秒再読み込みします。5 秒経過時点で、`--quiet` でなければ stderr に `Waiting for the recorder's permission check...` を 1 回だけ表示します。snapshot が確定した場合、必要権限がすべて granted なら通常の成功メッセージを表示し、条件を満たせば `capture.text_content` の opt-in を確認します。必要権限が不足していれば `doctor` と同じ付与手順を表示し、**終了コード 3** で終了します。20 秒後も snapshot が Pending の場合に限り、recorder が macOS の権限ダイアログへの応答を待っていると案内します。ダイアログの表示には時間がかかる場合があり、何も表示されていなければ `zanei doctor --fix` を実行するよう案内し、recorder は生存しているため **終了コード 0** で終了します。recorder は動作を継続します。権限を付与した後、`zanei stop && zanei start` を実行し、`zanei doctor` で確認してください。`--foreground` も同じ recorder 起動時の要求ロジックを前面プロセスで実行します。
 
@@ -386,7 +408,7 @@ JSON object は常に次の field を持ちます。`integer` は非負整数で
 | `capture.text_content` | boolean | 現在の設定の text-content opt-in。null にならない |
 | `capture.content_snapshot` | boolean | 現在の設定の frontmost-window content-snapshot opt-in。`capture.sources` から独立し、null にならない |
 | `capture.ocr` | `"on"` \| `"off"` \| `"unavailable"` \| null | 現在の owner と instance が一致する fresh heartbeat が報告する文字認識フォールバックの状態。macOS 14 以降で画面収録が許可されていれば `on`、未許可なら `off`、recorder が `capture_screen` を unavailable と報告した場合（macOS 14 未満）は `unavailable`。`capture.content_snapshot` が false の場合、またはそうした heartbeat がない場合を含め recorder が状態を報告していない場合は null。`permissions_ok` と `degraded` には含めない |
-| `meeting` | object \| null | 現在の owner と instance が一致する fresh heartbeat が報告した通話の文字起こしの状態。それ以外と、その recorder が報告しないときは null。`availability` は `"available"`、`microphone`・`audio_capture`・`speech_model` を並べた `{"action_required": [...]}`（[`meeting prepare`](#meeting) で解消）、または `os_too_old`・`no_apple_silicon`・`locale_unsupported`・`source_off` のどれかを持つ `{"unavailable": <理由>}`。`state` は `"idle"`、`{"awaiting_consent": {call_id, app, expires_at}}`、`{"recording": {call_id, app, started_at}}` のどれかで、`app` は `{name, bundle_id}`。`permissions_ok` には含めない |
+| `meeting` | object \| null | 現在の owner と instance が一致する fresh heartbeat が報告した通話の文字起こしの状態。それ以外と、その recorder が報告しないときは null。`availability` は `"available"`、`microphone`・`audio_capture`・`speech_model` を並べた `{"action_required": [...]}`（[`meeting prepare`](#meeting) で解消）、または `os_too_old`・`no_apple_silicon`・`locale_unsupported`・`source_off`・`helper_unavailable`（`zanei-meeting` の helper が recorder の隣にない、または状態を返さない）のどれかを持つ `{"unavailable": <理由>}`。`state` は `"idle"`、`{"awaiting_consent": {call_id, app, expires_at}}`、`{"recording": {call_id, app, started_at}}` のどれかで、`app` は `{name, bundle_id}`。`permissions_ok` には含めない |
 | `permissions_ok` | boolean | 現在の owner と instance が一致する fresh heartbeat の permission snapshot があればその値。snapshot がない場合、または heartbeat が stale・future・missing な場合はローカル probe。null にならない |
 
 人間向け出力は `--format` で選ぶ table ではなく、次の固定行です。

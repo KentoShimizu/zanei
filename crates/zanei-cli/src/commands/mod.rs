@@ -74,6 +74,7 @@ pub(crate) fn run_with_app_directory(
             &paths,
             args.foreground,
             args.exit_on_stdin_eof,
+            args.host_events,
             args.paused,
             cli.quiet,
             cli.json,
@@ -118,7 +119,8 @@ pub(crate) fn run_with_app_directory(
             Ok(EXIT_SUCCESS)
         }
         Command::Daemon => {
-            crate::daemon::run_daemon(&paths.config, &paths.store, DaemonMode::Launchd, false)?;
+            let mode = DaemonMode::Launchd;
+            crate::daemon::run_daemon(&paths.config, &paths.store, mode, false, false)?;
             Ok(EXIT_SUCCESS)
         }
     }

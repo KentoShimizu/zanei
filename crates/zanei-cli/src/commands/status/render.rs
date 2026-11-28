@@ -179,6 +179,7 @@ fn meeting_text(report: &MeetingReport) -> String {
                 MeetingUnavailable::NoAppleSilicon => "Apple silicon",
                 MeetingUnavailable::LocaleUnsupported => "meeting.locale is not supported",
                 MeetingUnavailable::SourceOff => "opt-in: add transcript to capture.sources",
+                MeetingUnavailable::HelperUnavailable => "zanei-meeting helper unavailable",
             }
         ),
     };

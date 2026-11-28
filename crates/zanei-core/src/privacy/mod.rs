@@ -13,7 +13,7 @@ pub use capture_policy::{CaptureDeniedReason, CapturePolicyDecision, evaluate_ca
 pub use matcher::{BUILT_IN_EXCLUDED_APP_NAMES, BUILT_IN_EXCLUDED_BUNDLE_IDS};
 pub use paired::{PairedUses, UseKey};
 
-use matcher::{app_is_allowed, extract_url_host, host_is_allowed};
+use matcher::{app_is_allowed, domain_matches, extract_url_host, host_is_allowed};
 use redactor::redact_event;
 
 /// Bundle identity of the supported Chrome browser.
@@ -253,6 +253,12 @@ pub fn suppress_text_content(data: &mut EventData, element: &mut Option<Element>
 pub fn website_is_allowed(url: &str, config: &FilterConfig) -> bool {
     let host = extract_url_host(url);
     host_is_allowed_for(PrivacyScope::AllEvents, host.as_deref(), config)
+}
+
+/// Whether `host` is one of `domains` or a subdomain of one, as website rules match hosts.
+#[must_use]
+pub fn host_in_domains(host: &str, domains: &[String]) -> bool {
+    domains.iter().any(|domain| domain_matches(host, domain))
 }
 
 /// Extracts a normalized host for capture-only website policy context.

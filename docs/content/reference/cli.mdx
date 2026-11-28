@@ -235,6 +235,7 @@ zanei start --paused     # start with recording suspended until `zanei resume`
 | --- | --- |
 | `--foreground` | Don't daemonize; run in the foreground |
 | `--paused` | Bring the recorder up with recording suspended; lift it with [`resume`](#resume) |
+| `--host-events` | Requires `--foreground`. The parent process (the host) offers detected calls for transcription instead of Zanei, from the [host events](#host-events) the recorder writes to stdout |
 
 `--paused` records the pause in the store before the recorder process exists, so there is no
 window between the start and a later [`pause`](#pause) in which events are captured. The recorder
@@ -248,6 +249,27 @@ and [`resume`](#resume) lifts a `--paused` pause like any other. The request is 
 strictest pause `pause` can make — so a pause already in the store is never weakened by it.
 `--paused` fails with **code 1** when another recorder already owns the store, without changing
 that recorder's pause state.
+
+### Host events
+
+With `--host-events`, stdout carries only these lines, one JSON object each. A call is an app in
+`meeting.call_apps`, or Chrome or Safari on a host in `meeting.call_sites` (subdomains included),
+using the microphone for 5 seconds while `transcript` is a [capture source](/reference/config#capture).
+It is offered unless the filters exclude it, recording is paused, another call is on offer, or
+`meeting.availability` in [`status --json`](#status) is not `available`. The host answers with
+[`meeting record`](#meeting).
+
+```json
+{"type":"call_detected","call_id":"call_01JD…","app":{"name":"zoom.us","bundle_id":"us.zoom.xos"},"site":null,"expires_at":"2026-11-28T01:04:03.000Z"}
+{"type":"call_closed","call_id":"call_01JD…","reason":"expired"}
+{"type":"record_refused","call_id":"call_01JD…","reason":"busy"}
+```
+
+`site` is the meeting site's host for a call in a browser. `call_closed` hides the offer: after
+`expired` (120 seconds) the call goes on and `record` still works; after `call_ended` (60 seconds
+without microphone use, or the app quit), `paused`, or `excluded` the call is over.
+`record_refused` reasons: `not_active`, `excluded`, `paused`, `busy`, `permission_missing`,
+`unavailable`. Calls end with the recorder.
 
 After the recorder reports that it is alive, background `start` rereads the recorder's permission snapshot once per second for up to 20 seconds while it remains pending. At the 5-second mark, it prints `Waiting for the recorder's permission check...` once to stderr unless `--quiet` is set. If the snapshot becomes available with all required permissions granted, `start` prints the normal success message and, when eligible, asks the `capture.text_content` opt-in question. If it reports missing required permissions, `start` prints the same granting guidance as `doctor` and exits with **code 3**. Only when the snapshot is still pending after 20 seconds does `start` report that the recorder is still waiting for the macOS permission dialogs. It notes that dialogs may take a moment to appear and advises running `zanei doctor --fix` if none are visible, then exits with **code 0** because the recorder is alive. The recorder remains running; after granting permissions, run `zanei stop && zanei start` and confirm with `zanei doctor`. `--foreground` runs the same recorder startup request logic in the foreground process.
 
@@ -389,7 +411,7 @@ The JSON object always has the following fields. `integer` values are non-negati
 | `capture.text_content` | boolean | Text-content opt-in from the current configuration. Never null |
 | `capture.content_snapshot` | boolean | Frontmost-window content-snapshot opt-in from the current configuration. Independent from `capture.sources`; never null |
 | `capture.ocr` | `"on"` \| `"off"` \| `"unavailable"` \| null | Text-recognition fallback state from a fresh heartbeat whose instance matches the current owner: `on` when Screen Recording is granted on macOS 14 or later, `off` when it is not granted, `unavailable` when the recorder reports `capture_screen` as unavailable (below macOS 14). Null when `capture.content_snapshot` is false or the recorder has not reported the state, including when no such heartbeat is available. Not part of `permissions_ok` or `degraded` |
-| `meeting` | object \| null | Call transcription from a fresh heartbeat whose instance matches the current owner; null otherwise, and when that recorder does not report it. `availability` is `"available"`, `{"action_required": [...]}` with `microphone`, `audio_capture`, or `speech_model` (fixed by [`meeting prepare`](#meeting)), or `{"unavailable": <reason>}` with `os_too_old`, `no_apple_silicon`, `locale_unsupported`, or `source_off`. `state` is `"idle"`, `{"awaiting_consent": {call_id, app, expires_at}}`, or `{"recording": {call_id, app, started_at}}`, where `app` is `{name, bundle_id}`. Not part of `permissions_ok` |
+| `meeting` | object \| null | Call transcription from a fresh heartbeat whose instance matches the current owner; null otherwise, and when that recorder does not report it. `availability` is `"available"`, `{"action_required": [...]}` with `microphone`, `audio_capture`, or `speech_model` (fixed by [`meeting prepare`](#meeting)), or `{"unavailable": <reason>}` with `os_too_old`, `no_apple_silicon`, `locale_unsupported`, `source_off`, or `helper_unavailable` (the `zanei-meeting` helper is not next to the recorder or does not report its status). `state` is `"idle"`, `{"awaiting_consent": {call_id, app, expires_at}}`, or `{"recording": {call_id, app, started_at}}`, where `app` is `{name, bundle_id}`. Not part of `permissions_ok` |
 | `permissions_ok` | boolean | Available permission snapshot from a fresh heartbeat whose instance matches the current owner; otherwise, including when the snapshot is absent or the heartbeat is stale, future, or missing, a local probe. Never null |
 
 Human-readable output is a fixed set of lines rather than a table selected with `--format`:

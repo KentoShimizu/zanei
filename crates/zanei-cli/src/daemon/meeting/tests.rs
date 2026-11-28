@@ -1,0 +1,317 @@
+use std::{
+    fs,
+    os::unix::fs::PermissionsExt,
+    sync::{Arc, Mutex, mpsc},
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use zanei_core::{
+    RawEvent,
+    config::Config,
+    meeting::{
+        MeetingAvailability, MeetingRequest, MeetingState,
+        MeetingUnavailable::{HelperUnavailable, SourceOff},
+    },
+    schema::{App, CallId, CaptureContext, EmptyData, EventData, Window},
+    store::StoreWriter,
+};
+
+use super::Meeting;
+
+const READY: &str = r#"{"locale":"ja-JP","os_supported":true,"transcriber_available":true,"locale_status":"installed","microphone":"granted","audio_capture":"granted"}"#;
+const NO_MICROPHONE: &str = r#"{"locale":"ja-JP","os_supported":true,"transcriber_available":true,"locale_status":"installed","microphone":"not_determined","audio_capture":"granted"}"#;
+const ZOOM: &str = "us.zoom.xos";
+const CHROME: &str = "com.google.Chrome";
+const MEET: &str = "https://meet.google.com/abc";
+
+/// A recorder started with `--host-events`, with a helper next to it that reports `status`
+/// (none: no helper), driven by call signals and a clock in seconds.
+struct Harness {
+    meeting: Meeting,
+    signals: mpsc::Sender<RawEvent>,
+    origin: Instant,
+    /// The helper and the host's stdout, of which `read` lines were taken.
+    directory: TempDir,
+    read: usize,
+}
+
+impl Harness {
+    fn new(status: Option<&str>) -> Self {
+        let config = "[capture]\nsources = [\"transcript\"]";
+        Self::with(&Config::from_toml(config).expect("config"), status)
+    }
+
+    fn with(config: &Config, status: Option<&str>) -> Self {
+        let directory = TempDir::new().expect("helper directory");
+        let helper = status.map(|status| {
+            let (path, status_file) = (directory.path().join("zanei-meeting"), "status");
+            fs::write(directory.path().join(status_file), status).expect("status file");
+            let script = format!(
+                "#!/bin/sh\ncd '{}'\ncase \"$1\" in\nstatus) cat {status_file} ;;\nesac\n",
+                directory.path().display()
+            );
+            fs::write(&path, script).expect("helper script");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod");
+            path
+        });
+        let (signals, receiver) = mpsc::channel();
+        let stdout = fs::File::create(directory.path().join("stdout")).expect("host stdout");
+        let host = Some(Box::new(stdout) as super::HostOutput);
+        let meeting = Meeting::new(config, host, helper, receiver);
+        Self {
+            meeting,
+            signals,
+            origin: Instant::now(),
+            directory,
+            read: 0,
+        }
+    }
+
+    fn at(&mut self, seconds: u64, signals: impl IntoIterator<Item = RawEvent>) {
+        signals
+            .into_iter()
+            .for_each(|raw| self.signals.send(raw).expect("signal"));
+        self.meeting
+            .tick(self.origin + Duration::from_secs(seconds));
+    }
+
+    fn lines(&mut self) -> Vec<Value> {
+        let text = fs::read_to_string(self.directory.path().join("stdout")).expect("stdout");
+        let text = &text[std::mem::replace(&mut self.read, text.len())..];
+        text.lines()
+            .map(|line| serde_json::from_str(line).expect("JSON line"))
+            .collect()
+    }
+
+    fn offered(&mut self, bundle_id: &str, url: Option<&str>, at: u64) -> CallId {
+        self.at(at, [start(bundle_id, url)]);
+        self.at(at + 5, []);
+        let line = self.lines().pop().expect("an offer");
+        assert_eq!(line["type"], "call_detected", "{line}");
+        CallId::parse(line["call_id"].as_str().expect("call id")).expect("call id")
+    }
+
+    fn refusal(&mut self, call_id: &CallId) -> String {
+        self.meeting.handle(MeetingRequest::Record(call_id.clone()));
+        let lines = self.lines();
+        assert_eq!(
+            (lines.len(), &lines[0]["type"]),
+            (1, &json!("record_refused"))
+        );
+        lines[0]["reason"].as_str().expect("reason").to_owned()
+    }
+
+    fn call_of(&self, bundle_id: &str) -> CallId {
+        let mut calls = self.meeting.calls.values();
+        calls
+            .find(|call| call.app.bundle_id == bundle_id)
+            .expect("call")
+            .id
+            .clone()
+    }
+}
+
+fn closed(call_id: &CallId, reason: &str) -> Value {
+    json!({ "type": "call_closed", "call_id": call_id, "reason": reason })
+}
+
+fn start(bundle_id: &str, url: Option<&str>) -> RawEvent {
+    RawEvent {
+        observed_at: None,
+        source: "macos.coreaudio".to_owned(),
+        event_type: "audio_input.start".to_owned(),
+        app: App {
+            name: bundle_id.to_owned(),
+            bundle_id: Some(bundle_id.to_owned()),
+            pid: Some(42),
+        },
+        window: Some(Window {
+            title: Some("Weekly".to_owned()),
+            id: Some(7),
+        }),
+        element: None,
+        data: EventData::AudioInputStart(EmptyData {}),
+        capture_context: CaptureContext {
+            url: url.map(Into::into),
+            surface: None,
+        },
+    }
+}
+
+fn stop(bundle_id: &str) -> RawEvent {
+    let data = EventData::AudioInputStop(EmptyData {});
+    let event_type = data.event_type().to_owned();
+    RawEvent {
+        event_type,
+        window: None,
+        data,
+        ..start(bundle_id, None)
+    }
+}
+
+#[test]
+fn offers_only_listed_apps_and_sites_after_five_seconds_of_input() {
+    let mut harness = Harness::new(Some(READY));
+    let unlisted = [
+        start(CHROME, Some("https://video.example.com/room")),
+        start("com.apple.Safari", None),
+        start("com.apple.VoiceMemos", None),
+    ];
+    harness.at(0, unlisted);
+    harness.at(1, [start(CHROME, Some("https://us02web.zoom.us/wc/1"))]);
+    harness.at(5, []);
+    assert!(harness.lines().is_empty());
+
+    harness.at(6, []);
+    let lines = harness.lines();
+    let (call_id, expires_at) = (&lines[0]["call_id"], &lines[0]["expires_at"]);
+    let expected = json!({
+        "type": "call_detected",
+        "call_id": call_id,
+        "app": { "name": CHROME, "bundle_id": CHROME },
+        "site": "us02web.zoom.us",
+        "expires_at": expires_at,
+    });
+    assert_eq!(lines, [expected]);
+    let awaiting = harness.meeting.report().state;
+    assert!(matches!(awaiting, MeetingState::AwaitingConsent { .. }));
+
+    // An empty site list leaves no site to call from; the open call ends with it.
+    let call_id = serde_json::from_value(call_id.clone()).expect("call id");
+    let no_sites = "[capture]\nsources = [\"transcript\"]\n[meeting]\ncall_sites = []";
+    let no_sites = Config::from_toml(no_sites).expect("config");
+    harness.meeting.reconfigure(&no_sites);
+    harness.at(10, [start(CHROME, Some(MEET))]);
+    harness.at(20, []);
+    assert_eq!(harness.lines(), [closed(&call_id, "excluded")]);
+}
+
+#[test]
+fn an_offer_lapses_after_two_minutes_and_its_call_after_a_minute_without_input() {
+    let mut harness = Harness::new(Some(READY));
+    harness.at(0, [start(ZOOM, None)]);
+    harness.at(4, [stop(ZOOM)]);
+    harness.at(10, []);
+    assert!(
+        harness.lines().is_empty(),
+        "a use under five seconds is no call"
+    );
+
+    let call_id = harness.offered(ZOOM, None, 20);
+    harness.at(30, [stop(ZOOM)]);
+    harness.at(89, [start(ZOOM, None)]);
+    harness.at(144, [stop(ZOOM)]);
+    assert!(
+        harness.lines().is_empty(),
+        "a mute under a minute keeps the call"
+    );
+    harness.at(145, []);
+    assert_eq!(harness.lines(), [closed(&call_id, "expired")]);
+    assert_eq!(harness.meeting.report().state, MeetingState::Idle);
+    // The call goes on, so `record` passes every check; only starting the helper session,
+    // which this recorder does not do yet, refuses it.
+    assert_eq!(harness.refusal(&call_id), "unavailable");
+
+    harness.at(203, []);
+    assert!(harness.lines().is_empty());
+    harness.at(204, []);
+    assert_eq!(harness.lines(), [closed(&call_id, "call_ended")]);
+    assert_eq!(harness.refusal(&call_id), "not_active");
+}
+
+#[test]
+fn a_second_call_is_not_offered_while_one_is() {
+    let mut harness = Harness::new(Some(READY));
+    harness.offered(ZOOM, None, 0);
+    harness.at(10, [start("com.microsoft.teams2", None)]);
+    harness.at(20, []);
+    assert!(harness.lines().is_empty());
+    let teams = harness.call_of("com.microsoft.teams2");
+    assert_eq!(harness.refusal(&teams), "busy");
+}
+
+#[test]
+fn a_pause_and_an_exclusion_close_the_offer_and_exclusions_win_over_the_lists() {
+    let mut harness = Harness::new(Some(READY));
+    let paused = harness.offered(ZOOM, None, 0);
+    harness.meeting.set_paused(true);
+    assert_eq!(harness.lines(), [closed(&paused, "paused")]);
+    assert_eq!(harness.refusal(&paused), "not_active");
+    harness.meeting.set_paused(false);
+
+    let excluded = harness.offered(CHROME, Some(MEET), 10);
+    let config =
+        "[capture]\nsources = [\"transcript\"]\n[filter]\nexclude_websites = [\"google.com\"]";
+    let config = Config::from_toml(config).expect("config");
+    harness.meeting.reconfigure(&config);
+    assert_eq!(harness.lines(), [closed(&excluded, "excluded")]);
+    harness.at(30, [start(CHROME, Some(MEET))]);
+    harness.at(40, []);
+    assert!(harness.lines().is_empty());
+}
+
+#[test]
+fn nothing_is_offered_while_transcription_is_off_unavailable_or_unpermitted() {
+    let off = Config::from_toml("[capture]\nsources = [\"audio_input\"]").expect("config");
+    for (mut harness, availability) in [
+        (Harness::with(&off, Some(READY)), Some(SourceOff)),
+        (Harness::new(None), Some(HelperUnavailable)),
+        (Harness::new(Some(NO_MICROPHONE)), None),
+    ] {
+        harness.at(0, [start(ZOOM, None)]);
+        harness.at(5, []);
+        assert!(harness.lines().is_empty());
+        let reported = harness.meeting.report().availability;
+        match availability {
+            Some(reason) => assert_eq!(reported, MeetingAvailability::Unavailable(reason)),
+            None => {
+                assert!(matches!(reported, MeetingAvailability::ActionRequired(_)));
+                let call_id = harness.call_of(ZOOM);
+                assert_eq!(harness.refusal(&call_id), "permission_missing");
+            }
+        }
+    }
+}
+
+#[test]
+fn granting_or_revoking_a_permission_after_start_changes_whether_a_call_is_offered() {
+    let mut harness = Harness::new(Some(NO_MICROPHONE));
+    let status = harness.directory.path().join("status");
+    fs::write(&status, READY).expect("granted");
+    harness.offered(ZOOM, None, 0);
+    assert_eq!(
+        harness.meeting.report().availability,
+        MeetingAvailability::Available
+    );
+
+    harness.meeting.set_paused(true);
+    harness.meeting.set_paused(false);
+    harness.lines();
+    fs::write(&status, NO_MICROPHONE).expect("revoked");
+    harness.at(10, [start(ZOOM, None)]);
+    harness.at(15, []);
+    assert!(harness.lines().is_empty());
+    let revoked = harness.meeting.report().availability;
+    assert!(matches!(revoked, MeetingAvailability::ActionRequired(_)));
+}
+
+#[test]
+fn requests_queued_for_an_earlier_recorder_are_dropped_at_start() {
+    let directory = TempDir::new().expect("store directory");
+    let writer = StoreWriter::open(directory.path().join("store.sqlite")).expect("store");
+    let record = MeetingRequest::Record(CallId::generate());
+    writer.request_meeting(&record).expect("queue record");
+    writer
+        .request_meeting(&MeetingRequest::Prepare)
+        .expect("queue prepare");
+    let writer = Arc::new(Mutex::new(writer));
+    let executable = directory.path().join("zanei");
+
+    let (_, tap) = Meeting::start(&Config::default(), false, &executable, &writer).expect("start");
+
+    assert!(tap.is_none(), "transcript is off by default");
+    let left = writer.lock().expect("writer").take_meeting_requests();
+    assert_eq!(left.expect("queue"), Vec::new());
+}

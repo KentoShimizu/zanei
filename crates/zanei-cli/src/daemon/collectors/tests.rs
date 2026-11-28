@@ -57,12 +57,18 @@ fn source_gate_maps_support_collector_events_to_configured_families() {
     assert!(gate.allows_type("browser.navigate"));
     assert!(!gate.allows_type("content.snapshot"));
     assert!(!gate.allows_type("audio_input.start"));
+    assert!(!gate.allows_type("transcript.segment"));
     assert!(!gate.allows_type("future.event"));
 
     let audio_input = SourceGate::new(&[CaptureSource::AudioInput], false);
     assert!(audio_input.allows_type("audio_input.start"));
     assert!(audio_input.allows_type("audio_input.stop"));
     assert!(!audio_input.allows_type("app.launch"));
+
+    // Transcription detects calls from audio input without recording its events.
+    let transcript = SourceGate::new(&[CaptureSource::Transcript], false);
+    assert!(transcript.allows_type("transcript.segment"));
+    assert!(!transcript.allows_type("audio_input.start"));
 }
 
 #[test]
@@ -406,6 +412,19 @@ fn text_content_chrome_automation_permission_matrix() {
     assert_eq!(
         excluded.required_capabilities(),
         BTreeSet::from([Capability::ReadAccessibilityTree, Capability::ObserveInput])
+    );
+}
+
+#[test]
+fn transcription_alone_runs_the_browser_page_source_it_matches_call_sites_with() {
+    let mut config = zanei_core::config::Config::default();
+    config.capture.sources = vec![CaptureSource::Transcript];
+    let collectors = CollectorSet::new(&config);
+
+    assert!(collectors.chrome.is_some() && collectors.ax.is_some());
+    assert_eq!(
+        collectors.browser_targets,
+        BTreeSet::from([BrowserTarget::Chrome, BrowserTarget::Safari])
     );
 }
 
