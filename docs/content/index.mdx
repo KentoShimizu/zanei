@@ -3,17 +3,17 @@ title: What is Zanei?
 description: An open-source computer context layer for agents. It records your on-screen activity locally and turns it into LLM-ready timelines.
 ---
 
-**Zanei** (残映, *zan-ei*) records what you are doing on your computer from OS-level events, not screen recordings, and lets you retrieve it in a form AI agents can read directly.
+**Zanei** (残映, *zan-ei*) records what you do on your computer from OS-level events and lets AI agents read it back directly.
 
 :::note[Platform support]
-Zanei currently runs on **macOS only** (Apple Silicon and Intel).
+Zanei currently runs on **macOS** only (Apple Silicon and Intel).
 :::
 
 ```bash
 zanei timeline --since 2h
 ```
 
-This returns the last two hours of your activity as a Markdown timeline, split into sessions and deduplicated. Coding agents like Claude Code or Codex CLI can read it to understand what you were just working on.
+This prints the last two hours of your activity as a Markdown timeline, grouped into sessions with repeats removed. Coding agents like Claude Code or Codex CLI can read it to understand what you were just working on.
 
 ## What you can do with it
 
@@ -25,10 +25,10 @@ This returns the last two hours of your activity as a Markdown timeline, split i
     "Which Stripe doc was I reading yesterday?" Query raw events filtered by time range, app, or event type.
   </Card>
   <Card title="Standups and work logs" icon="clipboard-list">
-    Feed a day's timeline to your agent and get a draft of your daily report in seconds.
+    Give your agent a day's timeline and ask it for a draft of your daily report.
   </Card>
   <Card title="Context for agents" icon="bot">
-    Zanei connects to major agents over the CLI and MCP, with shipped skill files. Chat clients that cannot run the CLI, such as Claude Desktop, are covered over MCP.
+    Zanei connects to the major agents over the CLI or MCP and ships a skill file that tells them how to use it. Chat clients that cannot run the CLI, such as Claude Desktop, connect over MCP.
   </Card>
 </CardGroup>
 
@@ -38,11 +38,11 @@ Activity history is sensitive data, so the defaults are conservative:
 
 | Principle | Implementation |
 | --- | --- |
-| **Local-only, encrypted at rest** | There is no network path for sending your data anywhere. The store file is encrypted; the key stays in your login Keychain. |
-| **No stored screenshots or video** | Zanei never stores screenshots or video. When content snapshots are on, Zanei asks once for the macOS Screen Recording permission. If you grant it, Zanei reads a window's text from its pixels whenever Accessibility exposes too little of it: it captures that one window in memory, recognizes the text on this Mac with Apple Vision, keeps only the text and its on-screen layout (position and colors), and discards the image immediately. Images are never written to disk or sent anywhere. Without Screen Recording, this fallback is off. See the [privacy model](/guides/privacy#content-snapshots-are-opt-in). |
-| **No keystroke content by default** | Only the fact that typing happened and the field type are recorded. Capturing content is an explicit opt-in. |
-| **Sensitive data excluded** | Password fields, Chrome Incognito URLs, and password managers are excluded by default. |
-| **Short-lived retention** | Events are deleted automatically after 48 hours by default. |
+| Local-only, encrypted at rest | There is no network path for sending your data anywhere. The store file is encrypted; the key stays in your login Keychain. |
+| No stored screenshots or video | Zanei never stores screenshots or video. When content snapshots are on and you have granted Screen Recording, Zanei reads text from a window's pixels if Accessibility exposes too little of it. It reads that one window in memory, recognizes the text on this Mac, keeps only the text with its position and colors, and discards the image immediately. Images are never written to disk or sent anywhere. The [privacy model](/guides/privacy#content-snapshots-are-opt-in) lists the exact conditions. |
+| No keystroke content by default | Only the fact that typing happened and the field type are recorded. Capturing content is an explicit opt-in. |
+| Sensitive data excluded | Password fields, Chrome Incognito URLs, and password managers are excluded by default. |
+| Short-lived retention | Events are deleted automatically after 48 hours by default. |
 
 See the [privacy model](/guides/privacy) for details.
 
@@ -57,20 +57,20 @@ flowchart LR
   D --> F["MCP server<br/>(read-only)"]
 ```
 
-Zanei captures OS events such as app switches, window focus, UI interactions, and browser URL changes, normalizes them, applies privacy processing, and writes them to a **local SQLite store**. Everything that reads data back (CLI, MCP) is a thin wrapper over the same store.
+Zanei captures OS events such as app switches, window focus, UI interactions, and browser URL changes, normalizes them, applies privacy processing, and writes them to a **local SQLite store**. The CLI and the MCP server both read from that same store.
 
 ## Two interfaces
 
 | Interface | Role |
 | --- | --- |
-| [CLI](/reference/cli) | The core surface. A single `zanei` binary handles recording control, permission diagnostics, timeline retrieval, and filter management. |
-| [MCP server](/reference/mcp) | A read-only view over the same store. The only path for chat clients that cannot run the CLI, such as Claude Desktop. |
+| [CLI](/reference/cli) | The main interface. A single `zanei` binary handles recording control, permission diagnostics, timeline retrieval, and filter management. |
+| [MCP server](/reference/mcp) | Read-only access to the same store. Chat clients that cannot run the CLI, such as Claude Desktop, connect through it. |
 
-For agents, [`zanei setup`](/agents/setup) also provides a skill: instructions telling the agent when to call Zanei. It installs the skill for agents with native support and prints derived instructions for other CLI agents. MCP tools carry their own descriptions inside the protocol.
+For agents, [`zanei setup`](/agents/setup) also provides a skill: instructions telling the agent when to call Zanei. It installs the skill for agents that support skills and prints instructions for other CLI agents. MCP tools describe themselves to the agent over the protocol.
 
 ## Platform support
 
-- **macOS**, currently. Release binaries are signed and notarized, with no external runtime dependencies. Install with `brew install kentoshimizu/tap/zanei`.
+- Release binaries are signed and notarized, with no external runtime dependencies. Install with `brew install kentoshimizu/tap/zanei`.
 - Browser URL capture supports **Google Chrome** and **Safari**. See the [event reference](/reference/events) for the reasoning and per-browser status.
 - Windows and Linux are on the roadmap.
 
@@ -78,7 +78,7 @@ For agents, [`zanei setup`](/agents/setup) also provides a skill: instructions t
 
 <CardGroup cols={2}>
   <Card title="Quickstart" href="/quickstart" icon="rocket">
-    From install to your first timeline in five minutes.
+    From install to your first timeline.
   </Card>
   <Card title="Privacy model" href="/guides/privacy" icon="shield-check">
     What gets recorded, and what never does.

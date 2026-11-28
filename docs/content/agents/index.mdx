@@ -1,23 +1,23 @@
 ---
 title: Agent integration
-description: How Zanei plugs into AI agents — the two surfaces, the skill instruction layer, which agents are covered, and what agents can (and cannot) do.
+description: How Zanei connects to AI agents, which agents are supported, and what agents can and cannot do.
 ---
 
 With Zanei, an agent can look up what you were doing before the conversation started: the pages you were reading, the PR you were reviewing, where you left off.
 
-## Two surfaces and one instruction layer
+## Two ways to connect, one set of instructions
 
-Zanei exposes your history through two surfaces, both thin wrappers over the same local store:
+Agents read your history in one of two ways. Both read the same local store:
 
-| Surface | What it is | Who uses it |
+| Interface | What it is | Who uses it |
 | --- | --- | --- |
 | **CLI** | The `zanei` binary itself. Agents with a shell call it directly | Terminal agents (Claude Code, Codex CLI, opencode, pi, ...) |
-| **[MCP server](/reference/mcp)** | `zanei mcp`, a stdio JSON-RPC server exposing read-only tools | Chat clients that cannot run the CLI (Claude Desktop), for which MCP is the only path. Terminal agents can use it too |
+| **[MCP server](/reference/mcp)** | `zanei mcp`, a stdio JSON-RPC server exposing read-only tools | Chat clients that cannot run the CLI (Claude Desktop) connect this way. Terminal agents can use it too |
 
-The skill is not a third surface; it is the instruction layer that tells the agent when to read your history and how to keep token usage low. How those instructions reach the agent differs by surface:
+The skill tells the agent when to read your history and how to keep token usage low. How those instructions reach the agent depends on the interface:
 
-- Over MCP, they are built in: tool names, descriptions, defaults, and schemas travel inside the protocol (`tools/list`), so MCP clients need nothing else. This is why [setup](/agents/setup) for Claude Desktop only registers the server.
-- The CLI is not self-describing to an agent, so Zanei keeps one canonical `skills/SKILL.md`. Setup installs it unchanged for every agent that runs the CLI; each one reads it through its own skill discovery model.
+- Over MCP, they are built in. Tool names, descriptions, defaults, and schemas reach the client through the protocol (`tools/list`), so MCP clients need nothing else. This is why [setup](/agents/setup) for Claude Desktop only registers the server.
+- The CLI cannot explain itself to an agent, so Zanei ships one `skills/SKILL.md`. Setup installs the same file for every agent that runs the CLI, and each agent finds it in its own skills directory.
 
 ## Supported agents
 
@@ -27,10 +27,10 @@ The skill is not a third surface; it is the instruction layer that tells the age
 | Codex CLI | ✅ `SKILL.md` (`~/.codex/skills/`) | ✅ `codex mcp add` |
 | opencode | ✅ `SKILL.md` (`$XDG_CONFIG_HOME/opencode/skills/`, or `.opencode/skills/` with `--scope project`) | ✅ `opencode.json` (manual JSON printed) |
 | Hermes Agent | ✅ `SKILL.md` (`~/.hermes/skills/`) | ✅ `hermes mcp add` |
-| pi | ✅ `SKILL.md` (`~/.pi/agent/skills/`, or `.pi/skills/` with `--scope project`) | — (pi has no MCP by design; the skill covers it) |
-| Claude Desktop chat (cannot run the CLI) | — | ✅ only path |
+| pi | ✅ `SKILL.md` (`~/.pi/agent/skills/`, or `.pi/skills/` with `--scope project`) | No (pi does not support MCP; the skill covers it) |
+| Claude Desktop chat (cannot run the CLI) | No | ✅ |
 
-The Claude desktop app hosts both surfaces. Its chat reaches Zanei over MCP; Claude Code running inside the same app has a shell and uses the Claude Code row above.
+The Claude desktop app has both. Its chat reaches Zanei over MCP; Claude Code running inside the same app has a shell and uses the Claude Code row above.
 
 Setup installs skill files and prints the MCP registration command for your agent; opencode's MCP JSON is printed for you to place. See [setup](/agents/setup).
 
@@ -38,9 +38,9 @@ Setup installs skill files and prints the MCP registration command for your agen
 
 Through MCP, agents get three read-only tools (details in the [MCP reference](/reference/mcp)):
 
-- **`get_timeline`** — the LLM-ready timeline; equivalent to `zanei timeline`. This is the tool agents call most.
-- **`query_events`** — raw event lookup; equivalent to `zanei query`.
-- **`get_status`** — is recording running, are permissions OK. When `running` is `false`, an agent can tell you that history isn't being recorded instead of answering from guesswork.
+- `get_timeline` returns the timeline, the same as `zanei timeline`. Agents call it most often.
+- `query_events` looks up raw events, the same as `zanei query`.
+- `get_status` reports whether recording is running and whether permissions are granted. When `running` is `false`, an agent can tell you that history isn't being recorded.
 
 Through the CLI, agents can use everything, including starting and stopping recording, subject to your approval flow. The shipped skill teaches the read paths, `status`/`doctor` diagnostics, and that recording settings change only on your explicit request.
 
@@ -53,4 +53,4 @@ The MCP server is a read-only view over the store, running as a separate process
 
 ## A note on data flow
 
-Zanei itself does not send data anywhere. An agent that reads your timeline will typically forward it to its LLM provider; that transmission is the agent's responsibility. The shipped skill instructs agents to narrow the time range before sending (for example `--since 2h`, token budget 4000) rather than pulling days of history.
+Zanei itself does not send data anywhere. An agent that reads your timeline will typically forward it to its LLM provider; that transmission is the agent's responsibility. The shipped skill tells agents to keep the time range narrow, for example `--since 2h`. The timeline is capped at about 4,000 tokens by default.

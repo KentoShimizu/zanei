@@ -1,84 +1,83 @@
 ---
 title: クイックスタート
-description: インストールから最初のタイムライン取得、agent 連携まで。所要 5 分。
+description: インストールして最初のタイムラインを取り出し、agent とつなぐまでの手順です。
 ---
 
-**macOS** が必要です（Apple Silicon / Intel）。現在対応しているのは macOS のみです。
+今のところ **macOS**（Apple Silicon と Intel）だけに対応しています。
 
 <Steps>
-<Step title="インストール">
+<Step title="インストールする">
 
 ```bash
 brew install kentoshimizu/tap/zanei
 ```
 
-formula は署名・notarize 済みの `Zanei.app` をインストールし、`zanei` コマンドを `PATH` に配置します。
+署名と公証を済ませた `Zanei.app` が入り、`zanei` コマンドが `PATH` から使えるようになります。
 
 :::note[ソースからビルドする場合]
-[packaging の手順](https://github.com/KentoShimizu/zanei/blob/main/packaging/README.md)を参照してください。
-素の `cargo install` バイナリは配布物の app bundle ではありません。「+」で追加した権限の行が定着しないことがあり、`dev.zanei.recorder` 宛の reset も効きません。
+[パッケージの作り方](https://github.com/KentoShimizu/zanei/blob/main/packaging/README.md)を参照してください。
+`cargo install` で入れただけのバイナリは、配布しているアプリの形になっていません。「+」で追加した権限の行が残らないことがあり、`dev.zanei.recorder` を指定した権限のリセットも効きません。
 :::
 
 </Step>
-<Step title="記録を開始する">
+<Step title="記録を始める">
 
 ```bash
 zanei start
 ```
 
-macOS はまず**アクセシビリティ**を確認します。続けて**入力監視**のダイアログが出ることもありますが、出ない環境もよくあります。その場合は `zanei doctor --fix` を実行してください。設定ペインを開き、インストール済み `Zanei.app` のパスをコピーして Finder に表示するので、「+」から追加できます。権限が不足している間、`start` は終了コード 3 を返しますが recorder は動いたままなので、そのまま付与できます。オートメーションは Zanei が初めて Chrome に問い合わせるときに別途確認されます。
+macOS はまず**アクセシビリティ**の許可を求めます。続けて**入力監視**のダイアログが出ることもありますが、出ない Mac も多くあります。出ないときは `zanei doctor --fix` を実行してください。システム設定の該当する画面を開き、インストールした `Zanei.app` の場所をコピーして Finder に表示するので、「+」から追加できます。権限が足りない間、`start` は終了コード 3 で終わりますが、記録のプロセスは動いたままなので、そのまま許可できます。Chrome や Safari を操作する許可（オートメーション）は、Zanei が初めてそのブラウザに問い合わせるときに別のダイアログで聞かれます。
 
 </Step>
-<Step title="再起動して内容記録を選ぶ">
+<Step title="起動し直して、内容を記録するか選ぶ">
 
-付与できたら、判断を反映するため再起動します。
+許可したら、反映させるために起動し直します。
 
 ```bash
 zanei stop && zanei start
 ```
 
-権限がすべて揃った最初の対話式 `start` が、入力テキストとクリップボードの内容を記録するか一度だけ確認します。オフのままなら Enter（既定）、有効にするなら `y`。回答は `config.toml` に保存され、後から `zanei config set capture.text_content <true|false>` で変更できます。最後に recorder 自身の報告を確認します。System Settings に行が見えなくても、recorder 自身の報告のほうが正です（詳細は[権限ガイド](/ja/guides/permissions)）。
+権限がすべてそろってから初めて対話式で `start` すると、入力したテキストとクリップボードの内容も記録するかを 1 回だけ聞かれます。記録しないなら Enter（既定）、記録するなら `y` を入力します。答えは `config.toml` に保存され、あとから `zanei config set capture.text_content <true|false>` で変えられます。最後に、記録のプロセスが報告する状態を確かめます。システム設定に Zanei の行が見当たらなくても、この結果のほうを信じてください（詳しくは[権限ガイド](/ja/guides/permissions)）。
 
 ```bash
 zanei doctor
 ```
 
-前面ウィンドウに表示されたテキストの記録も設定できます。既定はオフです。テキストは Accessibility から読み、画面収録が許可されていれば文字認識（OCR）のフォールバックも使います（[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)）。先に `[filter.content_snapshot]` の `include_only_apps` / `include_only_websites` で scope を絞り（アプリ選択には `zanei apps`）、それから `zanei config set capture.content_snapshot true` を実行すると、現在の scope が表示され確認を求められます（詳細は[設定](/ja/reference/config)と[フィルタ](/ja/guides/filters)）。
+前面のウィンドウに表示されたテキストを記録する機能もあります。これも別に有効にするもので、既定ではオフです。テキストはアクセシビリティから読み、画面収録を許可していれば、画面から文字を読み取る方法（OCR）も使います（[プライバシーモデル](/ja/guides/privacy)）。有効にする前に、`[filter.content_snapshot]` の `include_only_apps` と `include_only_websites` で対象を絞ってください。アプリ名は `zanei apps` で確かめられます。そのあと `zanei config set capture.content_snapshot true` を実行すると、今の対象が表示され、有効にしてよいか聞かれます（詳しくは[設定](/ja/reference/config)と[フィルタ](/ja/guides/filters)）。
 
 </Step>
-<Step title="タイムラインを取得する">
+<Step title="タイムラインを取り出す">
 
-しばらく普通に作業してから、直近の履歴を取り出してみます。
+しばらくいつもどおり作業してから、直近の履歴を取り出します。
 
 ```bash
 zanei timeline --since 15m
 ```
 
-セッション分割・重複除去済みの Markdown タイムラインが出力されます。これが agent に渡る基本形です。生イベントが見たい場合は `zanei query --since 15m` を使います（[データの取り出し](/ja/guides/timeline)）。
+作業がセッションごとにまとまった Markdown のタイムラインが出てきます。同じ操作の重複は省かれます。agent が読むのもこの形です。記録したイベントをそのまま見たいときは `zanei query --since 15m` を使います（[データの取り出し方](/ja/guides/timeline)）。
 
 </Step>
-<Step title="agent と接続する（任意）">
+<Step title="agent とつなぐ（任意）">
 
-使っている agent に skill を配置し、MCP の登録コマンドを表示します。
+使っている agent にスキルのファイルを置き、MCP に登録するコマンドを表示します。
 
 ```bash
 zanei setup --agent claude
 ```
 
-以後、agent に「さっきまでの作業を見て続きをやって」と言えば、agent がタイムラインを読んで文脈を復元します。対応 agent 一覧と各種セットアップは [Agent 連携](/ja/agents)を参照してください。
+これで agent に「さっきまでの作業を見て続きをやって」と頼めば、agent がタイムラインを読んで作業を引き継ぎます。対応している agent とそれぞれの設定は [Agent 連携](/ja/agents)を参照してください。
 
 </Step>
 </Steps>
 
-## 記録の既定値
+## 記録の既定の設定
 
-- データはローカルの SQLite（`~/.local/state/zanei/store.sqlite`）に保存され、外部には送信されません。
-- キー入力の内容は、初回 `start` で選んだ場合にのみ記録されます（既定はオフ。
-  `zanei config set capture.text_content <true|false>` で変更可能）。
-- 前面ウィンドウに表示されたテキスト（content snapshot）は既定では記録されません。`zanei config set capture.content_snapshot true` で記録を有効化できます。
-- 記録は既定 48 時間で自動削除されます（[設定](/ja/reference/config)で変更可能）。
-- 記録したくないアプリやサイトは、[フィルタ](/ja/guides/filters)で書き込まれる前に除外できます。入力テキストの記録と content snapshot には、それぞれ専用のアプリ・サイト単位の scope もあります。
+- データは手元の SQLite のファイル（`~/.local/state/zanei/store.sqlite`）に保存され、外には送られません。
+- キー入力の内容は、最初の `start` で記録すると答えた場合だけ記録します。既定は記録しない設定で、`zanei config set capture.text_content <true|false>` で変えられます。
+- 前面のウィンドウに表示されたテキストは、既定では記録しません。`zanei config set capture.content_snapshot true` で記録を始められます。
+- 記録は既定で 48 時間後に自動で消えます。期間は[設定](/ja/reference/config)で変えられます。
+- 記録したくないアプリやサイトは、[フィルタ](/ja/guides/filters)を使えば、書き込む前に除けます。入力したテキストの記録と、表示されたテキストの記録には、それぞれ専用のアプリとサイトの対象も設定できます。
 
-:::note[止めたくなったら]
-`zanei pause --for 1h` で一時停止、`zanei stop` で完全停止（データは保持）、`zanei purge --all` で全データ削除です。
+:::note[止めたいとき]
+`zanei pause --for 1h` で一時停止、`zanei stop` で完全に停止します（データは残ります）。`zanei purge --all` ですべてのデータを消します。
 :::
