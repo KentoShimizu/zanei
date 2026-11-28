@@ -159,12 +159,6 @@ Each entry of `lines`:
 | `bg` | string | Dominant color around the line, `#RRGGBB` in uppercase hexadecimal |
 | `ink` | string \| null | Color of the text, `#RRGGBB`; null when no pixel inside the box differs clearly from `bg` |
 
-### `audio_input` in detail
-
-`audio_input.start` and `audio_input.stop` record when an app starts and stops using audio input. Zanei never opens the microphone and never records audio, device names, or input levels. The app is the one responsible for the process holding the input: a helper process, such as a browser's audio helper, is attributed to its app, so `app.bundle_id` matches the app's other events. A process outside any app keeps its own name and bundle identifier.
-
-For each app, starts and stops alternate. When recording stops in an orderly way (stop, pause, sleep, or a filter change that excludes the app), Zanei writes a stop for every app still using audio input; when recording starts or resumes, including after sleep, it writes a start for every app already using it. Only a recorder that ends abnormally leaves a start without its stop, so the next start for that app follows another start. An app counts as using audio input while any of its processes does. The events carry no judgement about what the input was used for.
-
 ### Clipboard attribution
 
 `clipboard.copy` has body content only when a pasteboard change matches a Command-C observed from the same process within 500 milliseconds. Other changes remain as `origin: "unknown"` with an unattributed app envelope and null body. Copy and paste bodies require inactive Secure Input; paste additionally requires a known non-secure Accessibility field. Chrome Incognito and website-filtered windows keep both bodies null.

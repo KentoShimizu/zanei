@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 
-use crate::schema::{Event, EventData};
+use crate::schema::{App, Event, EventData};
 use crate::store::EventMetadata;
 
 use super::activity::{describe, summarize};
@@ -45,6 +45,8 @@ struct MetadataSpan {
 struct TimedEvent {
     event: Event,
     at: OffsetDateTime,
+    /// The app the user was in when the event happened; sessions are split and named by it.
+    foreground: App,
 }
 
 pub fn build(
@@ -59,6 +61,7 @@ pub fn build(
     }
     let mut timed = parse_events(events)?;
     timed.sort_by_key(|item| (item.at, item.event.mono_ns));
+    attribute_foreground(&mut timed);
     let mut base_sessions = split_sessions(timed);
     assign_content_snapshots(&mut base_sessions, snapshot_metadata)?;
     let mut granularity = options.granularity;
@@ -116,9 +119,27 @@ fn parse_events(events: &[Event]) -> Result<Vec<TimedEvent>, TimelineError> {
             Ok(TimedEvent {
                 event: event.clone(),
                 at,
+                foreground: event.app.clone(),
             })
         })
         .collect()
+}
+
+/// Microphone use belongs to whichever app holds the input, often one in the background,
+/// so it leaves the foreground app as it was. Before any other event, the foreground app is
+/// unknown and the event's own app stands in for it.
+fn attribute_foreground(events: &mut [TimedEvent]) {
+    let mut foreground: Option<App> = None;
+    for item in events {
+        let is_audio_input = matches!(
+            item.event.data,
+            EventData::AudioInputStart(_) | EventData::AudioInputStop(_)
+        );
+        match &foreground {
+            Some(app) if is_audio_input => item.foreground = app.clone(),
+            _ => foreground = Some(item.foreground.clone()),
+        }
+    }
 }
 
 fn split_sessions(events: Vec<TimedEvent>) -> Vec<RawSession> {
@@ -137,7 +158,7 @@ fn split_sessions(events: Vec<TimedEvent>) -> Vec<RawSession> {
             && current
                 .events
                 .last()
-                .is_some_and(|previous| app_key(&previous.event) != app_key(&item.event));
+                .is_some_and(|previous| app_key(&previous.foreground) != app_key(&item.foreground));
         if (split_for_idle || split_for_activation) && !current.events.is_empty() {
             sessions.push(current);
             current = RawSession {
@@ -336,22 +357,13 @@ fn dominant_app(session: &RawSession) -> String {
         return session.app_name().unwrap_or_default().to_owned();
     }
     let mut dwell = BTreeMap::<String, i128>::new();
-    // Microphone use belongs to whichever app holds the input, often one in the background,
-    // so the time after it stays with the app the session was already in.
-    let mut current = session.events[0].event.app.name.as_str();
     for (index, item) in session.events.iter().enumerate() {
-        if !matches!(
-            item.event.data,
-            EventData::AudioInputStart(_) | EventData::AudioInputStop(_)
-        ) {
-            current = &item.event.app.name;
-        }
         let next = session
             .events
             .get(index + 1)
             .map_or(item.at, |value| value.at);
         let nanos = (next - item.at).whole_nanoseconds().max(1);
-        *dwell.entry(current.to_owned()).or_default() += nanos;
+        *dwell.entry(item.foreground.name.clone()).or_default() += nanos;
     }
     dwell
         .into_iter()
@@ -423,16 +435,14 @@ fn primary_app_key(session: &RawSession) -> String {
                         .to_ascii_lowercase()
                 })
         },
-        |item| app_key(&item.event),
+        |item| app_key(&item.foreground),
     )
 }
 
-fn app_key(event: &Event) -> String {
-    event
-        .app
-        .bundle_id
+fn app_key(app: &App) -> String {
+    app.bundle_id
         .as_deref()
-        .unwrap_or(&event.app.name)
+        .unwrap_or(&app.name)
         .to_ascii_lowercase()
 }
 
@@ -488,7 +498,7 @@ impl RawSession {
                     .as_ref()
                     .map(|span| span.app_name.as_str())
             },
-            |event| Some(event.event.app.name.as_str()),
+            |event| Some(event.foreground.name.as_str()),
         )
     }
 
@@ -499,7 +509,7 @@ impl RawSession {
                     .as_ref()
                     .and_then(|span| span.bundle_id.as_deref())
             },
-            |event| event.event.app.bundle_id.as_deref(),
+            |event| event.foreground.bundle_id.as_deref(),
         )
     }
 }

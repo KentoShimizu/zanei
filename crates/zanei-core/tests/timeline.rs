@@ -104,6 +104,43 @@ fn microphone_use_is_named_in_activities_without_taking_over_the_session() {
 }
 
 #[test]
+fn background_microphone_use_neither_splits_nor_names_sessions() {
+    let zoom_start = || {
+        event_in_window(
+            ("zoom.us", "us.zoom.xos"),
+            1,
+            EventData::AudioInputStart(EmptyData {}),
+            None,
+        )
+    };
+    let switched = vec![
+        activate("Safari", "com.apple.Safari", 0),
+        zoom_start(),
+        activate("zoom.us", "us.zoom.xos", 10),
+    ];
+    let stayed = vec![
+        activate("Safari", "com.apple.Safari", 0),
+        zoom_start(),
+        activate("Safari", "com.apple.Safari", 10),
+        navigate("Safari", "com.apple.Safari", 11, "https://example.com/a"),
+    ];
+
+    let switched =
+        build(&switched, &[], &options(Granularity::Fine, 4_000)).expect("timeline should build");
+    let stayed =
+        build(&stayed, &[], &options(Granularity::Fine, 4_000)).expect("timeline should build");
+
+    let apps: Vec<_> = switched
+        .sessions
+        .iter()
+        .map(|session| session.app.as_str())
+        .collect();
+    assert_eq!(apps, ["Safari", "zoom.us"]);
+    assert_eq!(stayed.sessions.len(), 1);
+    assert_eq!(stayed.sessions[0].app, "Safari");
+}
+
+#[test]
 fn token_budget_degrades_fine_output_and_truncates_old_sessions() {
     let mut events = Vec::new();
     for index in 0..20 {

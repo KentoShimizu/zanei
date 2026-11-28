@@ -84,7 +84,7 @@ egress に相当する設定はありません。外部送信という機能自�
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | 捕捉するイベントファミリー。`browser` がない場合、browserのAutomationは、対象のcontent snapshot、または `text_content` と `ui` / `input` を有効にした場合に必要です。`window` 単独では不要です（[権限](/ja/guides/permissions)参照）。`audio_input` はどのアプリが音声入力を使い始め、やめたか（`audio_input.start` / `audio_input.stop`）を記録します。音は記録せず、権限も要りません |
+| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | 捕捉するイベントファミリー。`browser` がない場合、browserのAutomationは、対象のcontent snapshot、または `text_content` と `ui` / `input` を有効にした場合に必要です。`window` 単独では不要です（[権限](/ja/guides/permissions)参照）。`audio_input` は `audio_input.start` と `audio_input.stop` に対応します |
 | `text_content` | `false` | 入力・フィールド内容（`ui.value`・`input.key`・クリップボードの中身）の捕捉。既定オフ。[プライバシーモデル](/ja/guides/privacy)参照 |
 | `content_snapshot` | `false` | 前面ウィンドウに表示されたテキストを `content.snapshot` として捕捉。Accessibility から読み、画面収録が許可されていれば文字認識（OCR）のフォールバックも使う（[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)参照）。`sources` と `text_content` から独立しており、`window` が `sources` に無くてもこの opt-in は Accessibility を必要とし snapshot を記録可能。再起動が必要 |
 

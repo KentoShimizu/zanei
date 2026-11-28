@@ -159,12 +159,6 @@ Zanei は normalize 時に UTF-8 byte 数で上限を判定します。上限ち
 | `bg` | string | 行の周囲で最も多い色。大文字 16 進の `#RRGGBB` |
 | `ink` | string \| null | 文字の色（`#RRGGBB`）。矩形内に `bg` と明確に異なる画素がない場合は null |
 
-### `audio_input` の詳細
-
-`audio_input.start` と `audio_input.stop` は、アプリが音声入力を使い始めた時刻とやめた時刻を記録します。Zanei はマイクを開かず、音声・デバイス名・入力の音量を記録しません。アプリは入力を持つプロセスの責任者のアプリです。ブラウザの音声用 helper のような helper プロセスはそのアプリに帰属するので、`app.bundle_id` はそのアプリの他の event と一致します。どのアプリにも属さないプロセスは、自身の名前と bundle identifier のままです。
-
-アプリごとに start と stop は交互に出ます。停止・一時停止・スリープ・そのアプリを除外する filter の変更などで記録を順当に止めるときは、まだ音声入力を使っているアプリごとに stop を書きます。記録を開始・再開したとき（スリープからの復帰を含む）は、すでに音声入力を使っているアプリごとに start を書きます。recorder が異常終了したときだけ start に対応する stop が残らず、そのアプリの次の start は start の後に続きます。アプリのどれかのプロセスが音声入力を使っていれば、そのアプリは使用中です。event は、入力が何に使われたかの判断を含みません。
-
 ### クリップボードの帰属
 
 `clipboard.copy` が本文を持つのは、pasteboard 変更が同じプロセスで観測した Command-C と 500 ミリ秒以内に対応するときだけです。それ以外は `origin: "unknown"`、app 帰属なし、本文 null のイベントとして残ります。copy/paste 本文には Secure Input が無効であることが必要で、paste は既知の非 secure Accessibility field も必要です。Chrome incognito・サイト除外中は両方の本文が null です。

@@ -84,7 +84,7 @@ Validation runs after omitted settings are filled with their defaults. Only the 
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | Which event families to capture. Without `browser`, browser Automation is required for eligible content snapshots or when `text_content` is enabled with `ui` or `input`; `window` alone does not require it (see [permissions](/guides/permissions)). `audio_input` records which app starts and stops using audio input (`audio_input.start` / `audio_input.stop`), never audio, and needs no permission |
+| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | Which event families to capture. Without `browser`, browser Automation is required for eligible content snapshots or when `text_content` is enabled with `ui` or `input`; `window` alone does not require it (see [permissions](/guides/permissions)). `audio_input` covers `audio_input.start` and `audio_input.stop` |
 | `text_content` | `false` | Capture typed/field content (`ui.value`, `input.key`, clipboard contents). Off by default; see the [privacy model](/guides/privacy) |
 | `content_snapshot` | `false` | Capture the text shown in the frontmost window as `content.snapshot`, from Accessibility or the text-recognition (OCR) fallback when Screen Recording is granted (see the [privacy model](/guides/privacy#content-snapshots-are-opt-in)). Independent from `sources` and `text_content`; even with `window` absent from `sources`, this opt-in requires Accessibility and can record snapshots. Restart required |
 
