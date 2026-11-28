@@ -2,6 +2,8 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+use crate::meeting::MeetingReport;
+
 /// A platform-neutral ability that a collector requires from the recorder host.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -74,6 +76,9 @@ pub struct DaemonCapabilities {
     automate_safari: Option<CapabilityState>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     capture_screen: Option<CapabilityState>,
+    // Boxed so the optional report does not enlarge every status that carries capabilities.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    meeting: Option<Box<MeetingReport>>,
 }
 
 impl DaemonCapabilities {
@@ -91,6 +96,7 @@ impl DaemonCapabilities {
             automate_browser,
             automate_safari: None,
             capture_screen: None,
+            meeting: None,
         }
     }
 
@@ -106,6 +112,19 @@ impl DaemonCapabilities {
     pub const fn with_capture_screen(mut self, state: CapabilityState) -> Self {
         self.capture_screen = Some(state);
         self
+    }
+
+    /// Records call transcription, which only a recorder that supports it reports.
+    #[must_use]
+    pub fn with_meeting(mut self, report: MeetingReport) -> Self {
+        self.meeting = Some(Box::new(report));
+        self
+    }
+
+    /// `None` when this snapshot does not report call transcription.
+    #[must_use]
+    pub fn meeting(&self) -> Option<&MeetingReport> {
+        self.meeting.as_deref()
     }
 
     /// `None` when this snapshot does not report screen capture.

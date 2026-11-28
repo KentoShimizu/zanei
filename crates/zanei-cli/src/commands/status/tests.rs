@@ -6,6 +6,7 @@ use zanei_collector::Capability;
 use zanei_core::{
     CapabilityState, DaemonCapabilities,
     config::Config,
+    meeting::{CallApp, MeetingAction, MeetingAvailability, MeetingReport, MeetingState},
     normalize::format_timestamp,
     store::{DaemonMode, StoreError, StoreFormat, StoreStatus, StoreWriter},
 };
@@ -240,6 +241,7 @@ fn healthy_json_and_human_output_snapshot() {
     "content_snapshot": false,
     "ocr": null
   },
+  "meeting": null,
   "permissions_ok": true
 }"#,
         r#"STATE             running
@@ -256,6 +258,7 @@ STORE WRITES      healthy
 STORE             /tmp/zanei-test/store.sqlite (encrypted)
 TEXT CONTENT      off (opt-in: zanei config set capture.text_content true)
 CONTENT SNAPSHOT  off (opt-in: zanei config set capture.content_snapshot true)
+MEETING           -
 PERMISSIONS OK    true
 COLLECTOR FAILURES none
 DEGRADED          false
@@ -310,6 +313,7 @@ fn degraded_json_and_human_output_snapshot() {
     "content_snapshot": false,
     "ocr": null
   },
+  "meeting": null,
   "permissions_ok": true
 }"#,
         r#"STATE             running
@@ -326,6 +330,7 @@ STORE WRITES      healthy
 STORE             /tmp/zanei-test/store.sqlite (encrypted)
 TEXT CONTENT      off (opt-in: zanei config set capture.text_content true)
 CONTENT SNAPSHOT  off (opt-in: zanei config set capture.content_snapshot true)
+MEETING           -
 PERMISSIONS OK    true
 COLLECTOR FAILURES
   chrome: 3
@@ -398,6 +403,7 @@ fn stale_json_and_human_output_snapshot() {
     "content_snapshot": false,
     "ocr": null
   },
+  "meeting": null,
   "permissions_ok": true
 }"#,
         r#"STATE             running
@@ -414,6 +420,7 @@ STORE WRITES      heartbeat_stale
 STORE             /tmp/zanei-test/store.sqlite (encrypted)
 TEXT CONTENT      off (opt-in: zanei config set capture.text_content true)
 CONTENT SNAPSHOT  off (opt-in: zanei config set capture.content_snapshot true)
+MEETING           -
 PERMISSIONS OK    true
 COLLECTOR FAILURES none
 DEGRADED          false
@@ -463,6 +470,7 @@ fn owner_mismatch_json_and_human_output_snapshot() {
     "content_snapshot": false,
     "ocr": null
   },
+  "meeting": null,
   "permissions_ok": true
 }"#,
         r#"STATE             running
@@ -479,6 +487,7 @@ STORE WRITES      suspected_unavailable
 STORE             /tmp/zanei-test/store.sqlite (encrypted)
 TEXT CONTENT      off (opt-in: zanei config set capture.text_content true)
 CONTENT SNAPSHOT  off (opt-in: zanei config set capture.content_snapshot true)
+MEETING           -
 PERMISSIONS OK    true
 COLLECTOR FAILURES
   chrome: 3
@@ -524,6 +533,7 @@ fn store_failure_json_and_human_output_snapshot() {
     "content_snapshot": false,
     "ocr": null
   },
+  "meeting": null,
   "permissions_ok": true
 }"#
     .replace("/tmp/zanei-test/store.sqlite", &report.store.path);
@@ -541,6 +551,7 @@ STORE WRITES      -
 STORE             /tmp/zanei-test/store.sqlite
 TEXT CONTENT      off (opt-in: zanei config set capture.text_content true)
 CONTENT SNAPSHOT  off (opt-in: zanei config set capture.content_snapshot true)
+MEETING           -
 PERMISSIONS OK    true
 COLLECTOR FAILURES -
 DEGRADED          true
@@ -616,6 +627,55 @@ fn ocr_state_comes_only_from_a_fresh_current_recorder_with_snapshots_on() {
     assert!(render_human(&off).contains(
         "CONTENT SNAPSHOT  off (opt-in: zanei config set capture.content_snapshot true)\n"
     ));
+}
+
+#[test]
+fn meeting_state_comes_only_from_a_fresh_current_recorder() {
+    // Catches showing a previous recorder's call as awaiting consent or still transcribing.
+    let call_id = zanei_core::schema::CallId::generate();
+    let meeting = MeetingReport {
+        availability: MeetingAvailability::ActionRequired(vec![MeetingAction::SpeechModel]),
+        state: MeetingState::AwaitingConsent {
+            call_id: call_id.clone(),
+            app: CallApp {
+                name: "zoom.us".to_owned(),
+                bundle_id: "us.zoom.xos".to_owned(),
+            },
+            expires_at: "2026-08-24T10:04:00Z".to_owned(),
+        },
+    };
+    let recorder = StoreStatus {
+        running: true,
+        capabilities: Some(
+            DaemonCapabilities::new(
+                BTreeSet::from([Capability::ReadAccessibilityTree]),
+                CapabilityState::Available,
+                CapabilityState::Deferred,
+                CapabilityState::Deferred,
+            )
+            .with_meeting(meeting.clone()),
+        ),
+        ..output_store_status()
+    };
+
+    let current = readable_output_report(recorder.clone());
+    assert_eq!(current.meeting.as_ref(), Some(&meeting));
+    assert!(current.permissions_ok);
+    assert!(render_human(&current).contains(&format!(
+        "MEETING           action required (speech model; run `zanei meeting prepare`), \
+         awaiting consent for a call in zoom.us ({call_id})\n"
+    )));
+
+    let previous = StoreStatus {
+        instance_id: Some("previous-instance".to_owned()),
+        ..recorder.clone()
+    };
+    assert_eq!(readable_output_report(previous).meeting, None);
+    let stopped = StoreStatus {
+        running: false,
+        ..recorder
+    };
+    assert_eq!(readable_output_report(stopped).meeting, None);
 }
 
 fn test_paths(directory: &TempDir) -> Paths {

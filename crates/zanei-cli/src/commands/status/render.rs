@@ -1,6 +1,9 @@
 use std::fmt::Display;
 
 use zanei_core::OcrFallback;
+use zanei_core::meeting::{
+    MeetingAction, MeetingAvailability, MeetingReport, MeetingState, MeetingUnavailable,
+};
 
 use super::model::{CaptureScopeReport, StatusReport, StoreWriteState};
 use crate::commands::human_text::sanitize_human_text;
@@ -78,6 +81,13 @@ pub(super) fn render_human(report: &StatusReport) -> String {
         content_snapshot.push_str(report.capture.ocr.map_or("unknown", ocr_text));
     }
     lines.push(content_snapshot);
+    lines.push(format!(
+        "MEETING           {}",
+        report
+            .meeting
+            .as_ref()
+            .map_or_else(|| "-".to_owned(), meeting_text)
+    ));
     lines.push(format!("PERMISSIONS OK    {}", report.permissions_ok));
     match &report.collector_failures {
         None => lines.push("COLLECTOR FAILURES -".to_owned()),
@@ -145,4 +155,43 @@ const fn ocr_text(state: OcrFallback) -> &'static str {
         OcrFallback::Off => "off (Screen Recording not granted)",
         OcrFallback::Unavailable => "unavailable (macOS 14+)",
     }
+}
+
+fn meeting_text(report: &MeetingReport) -> String {
+    let availability = match &report.availability {
+        MeetingAvailability::Available => "available".to_owned(),
+        MeetingAvailability::ActionRequired(actions) => format!(
+            "action required ({}; run `zanei meeting prepare`)",
+            actions
+                .iter()
+                .map(|action| match action {
+                    MeetingAction::Microphone => "microphone",
+                    MeetingAction::AudioCapture => "system audio",
+                    MeetingAction::SpeechModel => "speech model",
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        MeetingAvailability::Unavailable(reason) => format!(
+            "unavailable ({})",
+            match reason {
+                MeetingUnavailable::OsTooOld => "macOS 26+",
+                MeetingUnavailable::NoAppleSilicon => "Apple silicon",
+                MeetingUnavailable::LocaleUnsupported => "meeting.locale is not supported",
+                MeetingUnavailable::SourceOff => "opt-in: add transcript to capture.sources",
+            }
+        ),
+    };
+    let state = match &report.state {
+        MeetingState::Idle => "idle".to_owned(),
+        MeetingState::AwaitingConsent { call_id, app, .. } => format!(
+            "awaiting consent for a call in {} ({call_id})",
+            sanitize_human_text(&app.name)
+        ),
+        MeetingState::Recording { call_id, app, .. } => format!(
+            "transcribing a call in {} ({call_id})",
+            sanitize_human_text(&app.name)
+        ),
+    };
+    format!("{availability}, {state}")
 }

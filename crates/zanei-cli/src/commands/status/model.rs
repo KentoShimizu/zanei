@@ -4,6 +4,7 @@ use std::fs;
 use serde::Serialize;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use zanei_core::config::{Config, FilterScope};
+use zanei_core::meeting::MeetingReport;
 use zanei_core::store::{HEARTBEAT_STALE_AFTER_SECONDS, StoreFormat, StoreStatus};
 use zanei_core::{DaemonCapabilities, OcrFallback};
 
@@ -70,6 +71,8 @@ pub(super) struct StatusReport {
     pub(super) degraded: BTreeMap<String, String>,
     pub(super) store: StoreReport,
     pub(super) capture: CaptureReport,
+    /// Null unless the current recorder reported call transcription in a fresh heartbeat.
+    pub(super) meeting: Option<MeetingReport>,
     pub(super) permissions_ok: bool,
 }
 
@@ -120,6 +123,9 @@ impl StatusReport {
             .map(|capabilities| capabilities.ready())
             .map_or_else(|| permissions_ok(config), Ok)?;
         let owner_fields = owner_fields(owner, now)?;
+        let reported = owner_matches_heartbeat
+            .then(|| status.reported_capabilities())
+            .flatten();
 
         Ok(Self {
             state: if owner_active {
@@ -172,12 +178,8 @@ impl StatusReport {
                 encryption: encryption_name(format),
                 retired_plaintext: retired.paths,
             },
-            capture: CaptureReport::new(
-                config,
-                owner_matches_heartbeat
-                    .then(|| status.reported_capabilities())
-                    .flatten(),
-            ),
+            capture: CaptureReport::new(config, reported),
+            meeting: reported.and_then(DaemonCapabilities::meeting).cloned(),
             permissions_ok,
         })
     }
@@ -225,6 +227,7 @@ impl StatusReport {
                 retired_plaintext: super::RetiredReport::listed(&paths.store).paths,
             },
             capture: CaptureReport::new(config, None),
+            meeting: None,
             permissions_ok: permissions_ok(config)?,
         })
     }

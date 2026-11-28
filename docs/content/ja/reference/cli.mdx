@@ -18,6 +18,7 @@ description: zanei の全コマンド・フラグ・共通規約・終了コー�
 | [`stop`](#stop) | 記録停止と登録解除（データは保持） |
 | [`pause`](#pause) / [`resume`](#resume) | 記録の一時停止 / 再開 |
 | [`status`](#status) | 稼働状態・イベント件数・ストア情報 |
+| [`meeting`](#meeting) | 通話の文字起こしを始める・止める・準備する |
 | [`record`](#record) | 前面での捕捉を stdout/ファイルへ（デバッグ・パイプ用） |
 | [`query`](#query) | 条件付きで生イベントを取得 |
 | [`timeline`](#timeline) | LLM-ready・token budget 付きタイムライン |
@@ -349,6 +350,7 @@ zanei status --json
   "degraded": {},
   "store": { "path": "~/.local/state/zanei/store.sqlite", "size_bytes": 5242880, "retention_hours": 48, "oldest_event_ts": "2026-08-14T09:00:00.000Z", "encryption": "sqlcipher" },
   "capture": { "sources": ["app", "window", "ui", "input", "browser", "audio_input"], "text_content": false, "content_snapshot": false, "ocr": null },
+  "meeting": null,
   "permissions_ok": true
 }
 ```
@@ -384,6 +386,7 @@ JSON object は常に次の field を持ちます。`integer` は非負整数で
 | `capture.text_content` | boolean | 現在の設定の text-content opt-in。null にならない |
 | `capture.content_snapshot` | boolean | 現在の設定の frontmost-window content-snapshot opt-in。`capture.sources` から独立し、null にならない |
 | `capture.ocr` | `"on"` \| `"off"` \| `"unavailable"` \| null | 現在の owner と instance が一致する fresh heartbeat が報告する文字認識フォールバックの状態。macOS 14 以降で画面収録が許可されていれば `on`、未許可なら `off`、recorder が `capture_screen` を unavailable と報告した場合（macOS 14 未満）は `unavailable`。`capture.content_snapshot` が false の場合、またはそうした heartbeat がない場合を含め recorder が状態を報告していない場合は null。`permissions_ok` と `degraded` には含めない |
+| `meeting` | object \| null | 現在の owner と instance が一致する fresh heartbeat が報告した通話の文字起こしの状態。それ以外と、その recorder が報告しないときは null。`availability` は `"available"`、`microphone`・`audio_capture`・`speech_model` を並べた `{"action_required": [...]}`（[`meeting prepare`](#meeting) で解消）、または `os_too_old`・`no_apple_silicon`・`locale_unsupported`・`source_off` のどれかを持つ `{"unavailable": <理由>}`。`state` は `"idle"`、`{"awaiting_consent": {call_id, app, expires_at}}`、`{"recording": {call_id, app, started_at}}` のどれかで、`app` は `{name, bundle_id}`。`permissions_ok` には含めない |
 | `permissions_ok` | boolean | 現在の owner と instance が一致する fresh heartbeat の permission snapshot があればその値。snapshot がない場合、または heartbeat が stale・future・missing な場合はローカル probe。null にならない |
 
 人間向け出力は `--format` で選ぶ table ではなく、次の固定行です。
@@ -404,6 +407,7 @@ JSON object は常に次の field を持ちます。`integer` は非負整数で
 | `STORE` | `store.path`。`store.encryption` が null でなければ ` (encrypted)` または ` (plaintext; the recorder encrypts it on its next start)` が続く |
 | `TEXT CONTENT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N)` または `off (opt-in: zanei config set capture.text_content true)` |
 | `CONTENT SNAPSHOT` | `on (apps: <exclude\|only> N, sites: <exclude\|only> N), ocr: <state>` または `off (opt-in: zanei config set capture.content_snapshot true)`。`<state>` は `on`、`off (Screen Recording not granted)`、`unavailable (macOS 14+)`、`capture.ocr` が null なら `unknown` |
+| `MEETING` | `meeting` の `<availability>, <state>`。null のときは `-` |
 | `PERMISSIONS OK` | `true` または `false` |
 | `COLLECTOR FAILURES` | 空 map は `none`。store を読み取れない場合は `-`。それ以外は各 entry の indented `component: count` 行が続く |
 | `DEGRADED` | 空 map は `false`。それ以外は `true` と、各 entry の indented `component: reason` 行 |
@@ -423,6 +427,18 @@ zanei start
 既定値以外を設定している場合は、その store path に読み替えてください。退避したファイルは調査用に残り、新しい store は空です。
 
 鍵がない、または一致しない `store_locked` も同じ手順で復旧します。新しい store は既存の鍵で作成され、鍵がなければ新しい鍵を生成します。鍵を失って消えるデータは、最大でも保持期間（既定 48 時間）分です。`degraded.store` がログインキーチェーンのロックを示す場合は、store を退避せず、ロック解除してから再試行してください。recorder はキーチェーンのダイアログを表示しないため、キーチェーンがロックされている間は `zanei start` が失敗します。`zanei status` と `zanei query` は macOS のロック解除ダイアログを表示することがあります。鍵の状態は `zanei doctor` が報告します。
+
+## `meeting`
+
+通話の文字起こしについての命令を、動いている recorder に送ります。文字起こしには [`capture.sources`](/ja/reference/config#capture) の `transcript` が要ります。recorder は通話を検知するたびに文字起こしを持ちかけ、これらのコマンドがそれに答えます。
+
+```bash
+zanei meeting record <CALL_ID>   # この通話を文字起こしする
+zanei meeting stop <CALL_ID>     # 文字起こしを止める
+zanei meeting prepare            # マイクとシステムオーディオの権限をたずね、言語のモデルを取得する
+```
+
+`CALL_ID` は recorder が [`status --json`](#status)（`meeting.state`）と `transcript.*` event で示す `call_id` で、`call_` に ULID が続きます。それ以外は使用法エラー（code 2）です。コマンドは recorder への要求を積むだけで、recorder は 1 秒ほどで読みます。積んだ時点で code 0 で終わり、結果は待ちません。結果は `status` に出ます。`record` が通るのは、通話が続いていて文字起こしをしていないときだけです。`pause` と同じく recorder が動いている必要があり、ないときは何も積まずに **code 4** で終わります。
 
 ## `record`
 

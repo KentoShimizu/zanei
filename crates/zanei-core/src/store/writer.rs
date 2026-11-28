@@ -17,6 +17,7 @@ use super::{
 };
 
 mod adoption;
+mod meeting;
 
 /// A parameterized event selection for destructive store operations.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

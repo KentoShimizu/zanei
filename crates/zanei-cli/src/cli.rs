@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use zanei_core::schema::CallId;
 use zanei_core::timeline::MIN_TIMELINE_TOKEN_BUDGET_TOKENS;
 
 use crate::setup::{Agent, Scope};
@@ -59,6 +60,8 @@ pub enum Command {
     Resume,
     #[command(about = "Show daemon state, capture configuration, and store statistics")]
     Status,
+    #[command(about = "Start, stop, or prepare transcription of a call")]
+    Meeting(MeetingArgs),
     #[command(about = "Capture events in the foreground to stdout or a file")]
     Record(RecordArgs),
     #[command(about = "Retrieve raw events with filters")]
@@ -114,6 +117,34 @@ pub struct PauseArgs {
         help = "Pause for this duration; omit to pause indefinitely"
     )]
     pub duration: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct MeetingArgs {
+    #[command(subcommand)]
+    pub command: MeetingCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum MeetingCommand {
+    #[command(about = "Transcribe a detected call the recorder offered")]
+    Record {
+        #[arg(value_name = "CALL_ID", value_parser = parse_call_id)]
+        call_id: CallId,
+    },
+    #[command(about = "Stop transcribing a call")]
+    Stop {
+        #[arg(value_name = "CALL_ID", value_parser = parse_call_id)]
+        call_id: CallId,
+    },
+    #[command(
+        about = "Ask for the microphone and system audio permissions and fetch the speech model"
+    )]
+    Prepare,
+}
+
+fn parse_call_id(value: &str) -> Result<CallId, String> {
+    CallId::parse(value).map_err(|error| error.to_string())
 }
 
 #[derive(Debug, Args)]
