@@ -60,17 +60,22 @@ include_only_websites = []
 [output]
 batch_interval_s = 5
 retention_hours = 48            # 既定で短期保持
+
+[meeting]                       # 文字起こしを持ちかけてよい通話（sources に "transcript" が要る）
+call_apps = ["us.zoom.xos", "com.microsoft.teams2", "com.tinyspeck.slackmacgap", "Cisco-Systems.Spark"]
+call_sites = ["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]
+# locale = "ja-JP"              # 省略時は macOS の優先言語のうち対応する最初のもの
 ```
 
 egress に相当する設定はありません。外部送信という機能自体が存在しないためです。
 
 ## バリデーション
 
-省略した設定に既定値を補完した後にバリデーションを実行します。受理するのは以下の 18 キーと任意の [`[filter.capture_policy]`](#filtercapture_policy) テーブル（それぞれ定義された section 内）だけで、それ以外のキーがあるとファイル全体を不正とします。`config init` は 18 項目をすべて出力し、`[filter.capture_policy]` は書き出しません。ルールに違反するファイルは受理されず、`config show` や `config edit` を含む設定を読み込むすべてのコマンドが exit code 1 で終了します。`config set` や `filter` に渡した不正値は使用法エラー（code 2）で、何も保存されません。`config set` が受け付けるのはスカラーキー（`capture.text_content`・`capture.content_snapshot`・`output.batch_interval_s`・`output.retention_hours`）のみで、配列キーは `filter` か手編集で変更します。
+省略した設定に既定値を補完した後にバリデーションを実行します。受理するのは以下の 21 キーと任意の [`[filter.capture_policy]`](#filtercapture_policy) テーブル（それぞれ定義された section 内）だけで、それ以外のキーがあるとファイル全体を不正とします。`config init` は `meeting.locale` 以外をすべて出力し、`[filter.capture_policy]` は書き出しません。ルールに違反するファイルは受理されず、`config show` や `config edit` を含む設定を読み込むすべてのコマンドが exit code 1 で終了します。`config set` や `filter` に渡した不正値は使用法エラー（code 2）で、何も保存されません。`config set` が受け付けるのはスカラーキー（`capture.text_content`・`capture.content_snapshot`・`output.batch_interval_s`・`output.retention_hours`）のみで、配列キーは `filter` か手編集で変更します。
 
 | キー | 受理する値 |
 | --- | --- |
-| `capture.sources` | `app`・`window`・`ui`・`input`・`browser`・`audio_input` のうち 0 個以上。重複不可 |
+| `capture.sources` | `app`・`window`・`ui`・`input`・`browser`・`audio_input`・`transcript` のうち 0 個以上。重複不可 |
 | `capture.text_content` | TOML boolean。`config set` では `true` / `false` と完全一致する値のみ |
 | `capture.content_snapshot` | TOML boolean。`config set` では `true` / `false` と完全一致する値のみ。有効化時は現在の scope を表示して `[y/N]` を確認（[CLI リファレンス](/ja/reference/cli#config)参照） |
 | `filter.exclude_apps`・`filter.include_only_apps` | 文字列。各 entry は非空・前後 whitespace なし・リスト内で大文字小文字を無視して一意。既存値（大文字小文字違いを含む）の `filter ... add` は no-op（code 0） |
@@ -79,12 +84,15 @@ egress に相当する設定はありません。外部送信という機能自�
 | `filter.text_content.exclude_websites`・`filter.text_content.include_only_websites`・`filter.content_snapshot.exclude_websites`・`filter.content_snapshot.include_only_websites` | 同じ domain list rule。4 list とも既定値は `[]` |
 | `filter.redactors` | `email`・`credit_card`・`token` のうち 0 個以上。重複不可。`email` は選択可能だが既定では無効 |
 | `output.batch_interval_s`・`output.retention_hours` | 0 より大きい符号なし整数（`u64`） |
+| `meeting.call_apps` | bundle identifier。ASCII 英数字と `-` からなる区切りを `.` で 2 つ以上つないだもの。表示名は受理しない。非空・前後 whitespace なし・大文字小文字を無視して一意 |
+| `meeting.call_sites` | `filter.exclude_websites` と同じ domain list rule |
+| `meeting.locale` | 任意。`ja-JP` や `en-US` のような locale。2〜3 文字の言語 subtag に、`-` 区切りの 2〜8 文字の英数字 subtag が続く |
 | `[filter.capture_policy]` | 任意。既定では存在しません。テーブルを書いた場合は `browser` と `ide`、およびその中の全キーが必須で、`allowed_apps` だけが任意です。[`[filter.capture_policy]`](#filtercapture_policy) を参照 |
 ## `[capture]`
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | 捕捉するイベントファミリー。`browser` がない場合、browserのAutomationは、対象のcontent snapshot、または `text_content` と `ui` / `input` を有効にした場合に必要です。`window` 単独では不要です（[権限](/ja/guides/permissions)参照）。`audio_input` は `audio_input.start` と `audio_input.stop` に対応します |
+| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | 捕捉するイベントファミリー。`browser` がない場合、browserのAutomationは、対象のcontent snapshot、または `text_content` と `ui` / `input` を有効にした場合に必要です。`window` 単独では不要です（[権限](/ja/guides/permissions)参照）。`audio_input` は `audio_input.start` と `audio_input.stop` に対応します。`transcript` は `transcript.*` に対応し、既定には入りません。入れると通話の文字起こしがオンになり、そのうえで通話ごとに利用者に確認します |
 | `text_content` | `false` | 入力・フィールド内容（`ui.value`・`input.key`・クリップボードの中身）の捕捉。既定オフ。[プライバシーモデル](/ja/guides/privacy)参照 |
 | `content_snapshot` | `false` | 前面ウィンドウに表示されたテキストを `content.snapshot` として捕捉。Accessibility から読み、画面収録が許可されていれば文字認識（OCR）のフォールバックも使う（[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)参照）。`sources` と `text_content` から独立しており、`window` が `sources` に無くてもこの opt-in は Accessibility を必要とし snapshot を記録可能。再起動が必要 |
 
@@ -200,9 +208,19 @@ allowed_apps = ["Notes", "Google Chrome"]
 `zanei record` は記録したイベントを NDJSON で出力します。daemon は単一のローカル SQLite
 ストアへ書き込みます。出力動作とストアバックエンドは設定できません。
 
+## `[meeting]`
+
+通話の文字起こしは `capture.sources` に `transcript` があるときだけオンです。この一覧で、recorder が文字起こしを持ちかける通話が決まります。`call_apps` の通話アプリ、または `call_sites` の host を開いた Chrome か Safari が、マイクを使ったときです。一覧から外すと、その通話は持ちかけません。`[filter]` の除外が先に当たるので、除外したアプリやサイトは持ちかけません。
+
+| キー | 既定値 | 説明 |
+| --- | --- | --- |
+| `call_apps` | 全体例の Zoom・Microsoft Teams・Slack・Webex の bundle ID | 通話アプリ（bundle identifier） |
+| `call_sites` | `["meet.google.com", "teams.microsoft.com", "teams.live.com", "zoom.us"]` | Chrome と Safari の会議サイトの host。website フィルターと同じ dot 境界の一致で、サブドメインも含む |
+| `locale` | なし | 文字起こしの言語。省略時は macOS の優先言語のうち文字起こしが対応する最初のもの |
+
 ## 変更の反映
 
-- `[filter]`・`[filter.text_content]`・`[filter.content_snapshot]` の変更はデーモンの設定監視（約 2 秒間隔）で検知され、再起動なしで数秒以内に反映されます。
+- `[filter]`・`[filter.text_content]`・`[filter.content_snapshot]`・`[meeting]` の変更はデーモンの設定監視（約 2 秒間隔）で検知され、再起動なしで数秒以内に反映されます。
 - `output.retention_hours` は daemon 再起動なしで反映され、新しい保持期間の外にある
   event を即時 purge します。それ以外（`capture.sources`・`capture.content_snapshot`・`output.batch_interval_s` 等）は
   `zanei stop && zanei start` でのデーモン再起動後に反映されます。

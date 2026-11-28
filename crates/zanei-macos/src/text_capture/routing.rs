@@ -92,7 +92,10 @@ fn data_body(event: &RawEvent) -> bool {
         | EventData::BrowserNavigate(_)
         | EventData::ContentSnapshot(_)
         | EventData::AudioInputStart(_)
-        | EventData::AudioInputStop(_) => false,
+        | EventData::AudioInputStop(_)
+        | EventData::TranscriptStart(_)
+        | EventData::TranscriptSegment(_)
+        | EventData::TranscriptStop(_) => false,
     }
 }
 

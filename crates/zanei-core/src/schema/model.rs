@@ -10,8 +10,9 @@ const LEGACY_CONTENT_SNAPSHOT_SCHEMA_VERSION: u8 = 2;
 // still accept v3, but the store keeps no version column, so it reads such rows as v4.
 const RETAINED_CONTENT_SNAPSHOT_SCHEMA_VERSION: u8 = 3;
 const CONTENT_SNAPSHOT_SCHEMA_VERSION: u8 = 4;
-const AUDIO_INPUT_SCHEMA_VERSION: u8 = 5;
-pub const KNOWN_EVENT_TYPES: [&str; 16] = [
+// Microphone use and call transcripts arrived together in 0.8.0 and share v5.
+const AUDIO_SCHEMA_VERSION: u8 = 5;
+pub const KNOWN_EVENT_TYPES: [&str; 19] = [
     "app.activate",
     "app.launch",
     "app.terminate",
@@ -28,6 +29,9 @@ pub const KNOWN_EVENT_TYPES: [&str; 16] = [
     "content.snapshot",
     "audio_input.start",
     "audio_input.stop",
+    "transcript.start",
+    "transcript.segment",
+    "transcript.stop",
 ];
 
 #[must_use]
@@ -39,7 +43,8 @@ pub fn event_schema_version(event_type: &str) -> Option<u8> {
             Some(LEGACY_EVENT_SCHEMA_VERSION)
         }
         "content.snapshot" => Some(CONTENT_SNAPSHOT_SCHEMA_VERSION),
-        "audio_input.start" | "audio_input.stop" => Some(AUDIO_INPUT_SCHEMA_VERSION),
+        "audio_input.start" | "audio_input.stop" | "transcript.start" | "transcript.segment"
+        | "transcript.stop" => Some(AUDIO_SCHEMA_VERSION),
         _ => None,
     }
 }
@@ -284,10 +289,14 @@ impl Event {
         let has_window = self.window.is_some();
         let has_element = self.element.is_some();
         let valid = match &self.data {
-            EventData::AppActivate(_) | EventData::AudioInputStart(_) => !has_element,
-            EventData::AppLaunch(_) | EventData::AppTerminate(_) | EventData::AudioInputStop(_) => {
-                !has_window && !has_element
-            }
+            EventData::AppActivate(_)
+            | EventData::AudioInputStart(_)
+            | EventData::TranscriptStart(_) => !has_element,
+            EventData::AppLaunch(_)
+            | EventData::AppTerminate(_)
+            | EventData::AudioInputStop(_)
+            | EventData::TranscriptSegment(_)
+            | EventData::TranscriptStop(_) => !has_window && !has_element,
             EventData::WindowFocus(_) | EventData::WindowTitle(_) => has_window && !has_element,
             EventData::UiFocus(_) | EventData::UiClick(_) | EventData::UiValue(_) => {
                 has_window && has_element

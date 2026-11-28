@@ -2,6 +2,7 @@ mod capture_context;
 mod content_snapshot;
 mod model;
 mod payload;
+mod transcript;
 
 pub use capture_context::{CaptureContext, CaptureSurface};
 pub use content_snapshot::{
@@ -18,4 +19,8 @@ pub use payload::{
     ClipboardCopyData, ClipboardOrigin, ClipboardPasteData, ContentKind, EmptyData, EventData,
     FieldKind, InputKeyData, InputKeyKind, InputScrollData, Modifier, ScrollDirection, UiClickData,
     UiFocusData, UiValueData, WindowTitleData,
+};
+pub use transcript::{
+    CallId, InvalidCallId, TranscriptSegmentData, TranscriptSide, TranscriptStartData,
+    TranscriptStopData, TranscriptStopReason,
 };

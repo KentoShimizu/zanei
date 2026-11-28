@@ -25,7 +25,8 @@ pub(super) fn validate(config: &Config) -> Result<(), ConfigError> {
     )?;
     validate_scope("filter.text_content", &config.filter.text_content)?;
     validate_scope("filter.content_snapshot", &config.filter.content_snapshot)?;
-    unique_redactors(&config.filter.redactors)
+    unique_redactors(&config.filter.redactors)?;
+    config.meeting.validate()
 }
 
 fn validate_scope(prefix: &'static str, scope: &ScopedFilterConfig) -> Result<(), ConfigError> {
@@ -76,7 +77,7 @@ pub(super) fn nonempty_unique(field: &'static str, values: &[String]) -> Result<
     unique(field, values.iter().map(String::as_str))
 }
 
-fn domains(field: &'static str, values: &[String]) -> Result<(), ConfigError> {
+pub(super) fn domains(field: &'static str, values: &[String]) -> Result<(), ConfigError> {
     nonempty_unique(field, values)?;
     for value in values {
         let domain = value.strip_suffix('.').unwrap_or(value);

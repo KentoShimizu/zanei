@@ -1,7 +1,9 @@
 use time::{Duration, OffsetDateTime};
 use zanei_core::normalize::normalize;
 use zanei_core::schema::{
-    App, BrowserMode, BrowserNavigateData, EmptyData, Event, EventData, RawEvent, Window,
+    App, BrowserMode, BrowserNavigateData, CallId, EmptyData, Event, EventData, RawEvent,
+    TranscriptSegmentData, TranscriptSide, TranscriptStartData, TranscriptStopData,
+    TranscriptStopReason, Window,
 };
 use zanei_core::store::EventMetadata;
 use zanei_core::timeline::{
@@ -138,6 +140,78 @@ fn background_microphone_use_neither_splits_nor_names_sessions() {
     assert_eq!(apps, ["Safari", "zoom.us"]);
     assert_eq!(stayed.sessions.len(), 1);
     assert_eq!(stayed.sessions[0].app, "Safari");
+}
+
+#[test]
+fn a_transcribed_call_is_counted_once_without_listing_segments_or_taking_over_the_session() {
+    let zoom = ("zoom.us", "us.zoom.xos");
+    let call_id = CallId::generate();
+    let segment = |seconds, side| {
+        event_in_window(
+            zoom,
+            seconds,
+            EventData::TranscriptSegment(TranscriptSegmentData {
+                call_id: call_id.clone(),
+                side,
+                text: Some("spoken".to_owned()),
+                duration_ms: 900,
+            }),
+            None,
+        )
+    };
+    let mut events = vec![
+        activate("Safari", "com.apple.Safari", 0),
+        event_in_window(
+            zoom,
+            1,
+            EventData::TranscriptStart(TranscriptStartData {
+                call_id: call_id.clone(),
+                locale: "ja-JP".to_owned(),
+                site: None,
+            }),
+            None,
+        ),
+    ];
+    events.extend((2..12).map(|seconds| segment(seconds, TranscriptSide::Others)));
+    events.extend((12..15).map(|seconds| segment(seconds, TranscriptSide::Myself)));
+    events.push(event_in_window(
+        zoom,
+        200,
+        EventData::TranscriptStop(TranscriptStopData {
+            call_id: call_id.clone(),
+            reason: TranscriptStopReason::CallEnded,
+        }),
+        None,
+    ));
+
+    let coarse =
+        build(&events, &[], &options(Granularity::Coarse, 4_000)).expect("timeline should build");
+    let fine =
+        build(&events, &[], &options(Granularity::Fine, 4_000)).expect("timeline should build");
+
+    assert_eq!(coarse.sessions.len(), 1);
+    assert_eq!(coarse.sessions[0].app, "Safari");
+    assert_eq!(
+        coarse.sessions[0].activities[0],
+        format!(
+            "Transcribed a call in zoom.us from {} to {}: 3 segments by self, 10 by others",
+            events[1].ts, events[15].ts
+        )
+    );
+    let interactions: Vec<_> = fine.sessions[0]
+        .interactions
+        .as_ref()
+        .expect("fine sessions list interactions")
+        .iter()
+        .map(|interaction| interaction.activity.as_str())
+        .collect();
+    assert_eq!(
+        interactions[1..],
+        [
+            "Started transcribing a call in zoom.us",
+            "Stopped transcribing the call in zoom.us"
+        ]
+    );
 }
 
 #[test]
