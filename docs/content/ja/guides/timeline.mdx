@@ -1,46 +1,48 @@
 ---
-title: データの取り出し
-description: 記録した行動を読み出す 3 つの方法 — timeline・query・export の使い分け。
+title: データの取り出し方
+description: 記録した操作を読み出す 3 つのコマンド、timeline、query、export の使い分けです。
 ---
 
-記録されたデータは 3 つの形で読み出せます。
+記録したデータは、3 つのコマンドで読み出せます。
 
-| コマンド | 形 | 向いている用途 |
+| コマンド | 出てくるもの | 向いている使い道 |
 | --- | --- | --- |
-| [`timeline`](#timeline--llm-ready-な要約) | セッション構造の要約（token budget 付き） | LLM・agent に渡す |
-| [`query`](#query--生イベント) | 条件で絞った生イベント | 精密な検索・検証・独自処理 |
-| [`export`](#export--一括ダンプ) | 範囲内の生イベント全部 | バックアップ・外部パイプライン |
+| [`timeline`](#timeline-で要約を読む) | セッションごとにまとめた要約。長さの上限を決められます | LLM や agent に渡す |
+| [`query`](#query-でイベントを探す) | 条件で絞った、記録したままのイベント | 細かく探す、確かめる、自分で処理する |
+| [`export`](#export-でまとめて書き出す) | 期間内の記録したままのイベントすべて | バックアップ、ほかのツールでの処理 |
 
-## 時間表現
+## 期間の書き方
 
-`--since` / `--until` が受け取る値は次のとおりです。
+`--since` と `--until` には次の形で書きます。
 
-| 形式 | 例 | 意味 |
+| 形 | 例 | 意味 |
 | --- | --- | --- |
-| 相対 | `15m` `2h` `1d` `1w` | 現在からの遡り。単位は `s` `m` `h` `d` `w` |
-| 絶対 | `2026-08-16T09:00:00Z` | RFC3339 タイムスタンプ |
-| キーワード | `now` | 現在時刻（主に `--until` 用） |
+| 今からさかのぼる時間 | `15m` `2h` `1d` `1w` | 単位は `s`（秒）、`m`（分）、`h`（時間）、`d`（日）、`w`（週） |
+| 日時 | `2026-08-16T09:00:00Z` | RFC 3339 の形の日時 |
+| `now` | `now` | 今の時刻（主に `--until` で使います） |
 
-`--until` の既定は `now`。`--since` の既定はコマンドごとに `timeline` = `1h`、`query` = `15m`、`export` = `24h` です。
+`--until` を省くと `now` になります。`--since` を省いたときは、`timeline` が `1h`、`query` が `15m`、`export` が `24h` です。
 
-## `timeline` — LLM-ready な要約
+## `timeline` で要約を読む
 
-生イベントをセッション分割・重複除去・coalesce し、token budget に収めて出力します。
+記録したイベントをセッションに分け、重なった操作をまとめて、決めた長さに収めて出力します。
 
 ```bash
-zanei timeline --since 1h                             # Markdown、約 4000 トークン
+zanei timeline --since 1h                             # Markdown、約 4,000 トークン
 zanei timeline --since 30m --format json --granularity fine
 zanei timeline --since 1d --token-budget 8000
 ```
 
 | フラグ | 説明 |
 | --- | --- |
-| `--since` / `--until` | 対象範囲（既定 `--since 1h`） |
-| `--format` | `md`（既定、LLM-ready Markdown）/ `json`（構造化） |
-| `--token-budget <N>` | 概算トークン上限（既定 4000）。超過分は粒度を粗くして収めます |
-| `--granularity` | `coarse`（既定、セッション単位）/ `fine`（操作単位まで） |
+| `--since` / `--until` | 期間（既定は `--since 1h`） |
+| `--format` | `md`（既定、LLM が読みやすい Markdown）か `json`（構造化した形） |
+| `--token-budget <N>` | おおよそのトークン数の上限（既定は 4,000） |
+| `--granularity` | `coarse`（既定、セッション単位）か `fine`（操作単位まで） |
 
-既定の Markdown 出力の抜粋です。header と activity の固定句は次のとおり出力されます。
+上限を超えるときは、まず粒度を粗くし、隣り合う同じアプリのセッションをまとめます。それでも収まらなければ古いセッションから省き、`Truncated: yes` と表示します。
+
+既定の Markdown の出力の一部です。見出しや操作の書き方は、この例のとおりに出ます。
 
 ```md
 # Zanei timeline
@@ -56,7 +58,7 @@ Title: PR #42 のレビュー
 - Edited text in "PR #42 のレビュー"
 ```
 
-`--format json` では構造化された形が得られます。
+`--format json` では構造化した形で出ます。
 
 ```json
 {
@@ -75,9 +77,12 @@ Title: PR #42 のレビュー
 }
 ```
 
-各セッションの `event_ids` は背後の生イベントへの参照です。要約から `query` で掘り下げられます。1 セッション最大 100 ID で、追加の ID がある場合は常に出力される `event_ids_truncated` が `true` になります。token budget を満たすため必要な場合は、session を削除する前に全 ID が省略されます。
+各セッションの `event_ids` は、もとになったイベントの ID です。要約から `query` で詳しく調べられます。
 
-## `query` — 生イベント
+- 1 つのセッションに載る ID は 100 個までです。それより多いときは `event_ids_truncated` が `true` になります。
+- 長さの上限に収めるために、セッションを省く前に ID をすべて省くことがあります。
+
+## `query` でイベントを探す
 
 ```bash
 zanei query --since 15m --types browser.navigate,app.activate
@@ -87,37 +92,41 @@ zanei query --since 1d --bundle-id com.google.Chrome --types "browser.*"
 
 | フラグ | 説明 |
 | --- | --- |
-| `--since` / `--until` | 対象範囲（既定 `--since 15m`） |
-| `--types` | [イベント型](/ja/reference/events)のカンマ区切り。末尾ワイルドカード `browser.*` 可 |
-| `--app` / `--bundle-id` | アプリ名 / バンドル ID で絞り込み |
-| `--limit <N>` | 最大件数（既定 500） |
-| `--format` | `jsonl`（既定）/ `json` / `table` |
+| `--since` / `--until` | 期間（既定は `--since 15m`） |
+| `--types` | [イベントの種類](/ja/reference/events)をカンマで区切って指定します。`browser.*` のように末尾を `*` にできます |
+| `--app` / `--bundle-id` | アプリの名前か bundle ID で絞ります |
+| `--limit <N>` | 最大の件数（既定は 500） |
+| `--format` | `jsonl`（既定）、`json`、`table` |
 
-これらは **query-time フィルタ**で、読み出しを絞るだけです。記録対象は変わりません。記録側の境界は[フィルタ](/ja/guides/filters)を参照してください。
+`--types` を省くと、画面に表示されたテキストの記録（`content.*`）は含みません。
 
-## `export` — 一括ダンプ
+これらのフラグは読み出す結果を絞るだけで、記録する対象は変えません。記録する対象を決めるのは[フィルタ](/ja/guides/filters)です。
+
+## `export` でまとめて書き出す
 
 ```bash
 zanei export --since 24h --format jsonl --out dump.jsonl
 ```
 
-範囲内の全生イベントをダンプします（バックアップ・外部処理用）。既定範囲は `--since 24h` です。
+期間内のイベントをすべて書き出します。バックアップや、ほかのツールで処理するときに使います。期間の既定は `--since 24h` です。`query` と違い、`--types` を省いても画面に表示されたテキストの記録を含みます。`--format sqlite` では SQLite のファイルに書き出します（`--out` が必要です）。
 
-## レシピ
+書き出したファイルは暗号化されません。見られたくないデータとして扱ってください。
 
-作業再開時の文脈復元。skill ファイルに同梱される一行で、token budget は既定値の 4000 のままです。
+## 使い方の例
+
+作業を再開するときに、直前の様子を取り戻します。同梱のスキルに書いてあるコマンドで、長さの上限は既定の 4,000 のままです。
 
 ```bash
 zanei timeline --since 2h --format md
 ```
 
-agent が記録の稼働を確認する。
+agent が、記録が動いているかを確かめます。
 
 ```bash
 zanei status --json
 ```
 
-今日 Chrome で見ていたものだけを引く。
+今日 Chrome で見ていたページだけを取り出します。
 
 ```bash
 zanei query --since 1d --app "Google Chrome" --types browser.navigate --format json

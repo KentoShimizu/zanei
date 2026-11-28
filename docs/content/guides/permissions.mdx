@@ -1,118 +1,77 @@
 ---
 title: macOS permissions
-description: The TCC permissions Zanei requests, how to grant them, and how zanei doctor verifies the recorder's state.
+description: The macOS permissions Zanei uses, how to grant them, and how to check them with zanei doctor.
 ---
 
-Depending on `capture.sources` and the two content opt-ins, Zanei uses up to three required macOS permissions (TCC). With content snapshots on, it also asks for one optional permission, [Screen Recording](#screen-recording).
+Depending on what you record, Zanei uses up to three macOS permissions. With content snapshots on, it can also use one optional permission, [Screen Recording](#screen-recording).
 
 ## Required permissions
 
-| Permission | System Settings item | Used for | Related event types |
-| --- | --- | --- | --- |
-| Accessibility | Accessibility | The shared frontmost-window identity, window titles, focus, UI elements, visible content snapshots | `window.*` `ui.*` `input.*` `clipboard.*` `browser.navigate` `content.snapshot` |
-| Input Monitoring | Input Monitoring | Detecting keys, scrolling, clicks | `input.*` `ui.click` `clipboard.*` |
-| Automation | Automation (per target app) | Reading Chrome/Safari URL/window eligibility for URL capture and content suppression | `browser.navigate`; browser `ui.value`/`input.key`/clipboard bodies and `content.snapshot` |
+| Permission | Used for | Related events |
+| --- | --- | --- |
+| Accessibility | Identifying the frontmost window and reading window titles, focus, UI elements, and visible text | `window.*` `ui.*` `input.*` `clipboard.*` `browser.navigate` `content.snapshot` |
+| Input Monitoring | Detecting keys, scrolling, and clicks | `input.*` `ui.click` `clipboard.*` |
+| Automation (per browser) | Reading the URL and window type from Chrome and Safari, for URL capture and for deciding whether a window may be recorded | `browser.navigate`; typed and clipboard bodies in browsers; `content.snapshot` |
 
-Some properties worth knowing:
+Good to know:
 
-- App launch, termination, and switching (`app.*`) require no permissions. With nothing granted, Zanei still records app-level activity.
-- `input` and `browser` use Accessibility for the single frontmost-window identity that binds their events to an app and window; their event detection still uses Input Monitoring and Automation respectively.
-- A permission counts as required only when a feature that needs it is enabled. `capture.content_snapshot` is independent from `capture.sources`: it requires Accessibility even when `window` is absent. Snapshot capture by itself does not require Input Monitoring.
-- Without `browser`, Automation for a supported browser is still required when that browser is allowed by the text-content scope with `text_content` and `ui` or `input`, or by an enabled content-snapshot scope. A browser excluded from all relevant scopes does not require Automation.
+- App launch, termination, and switching (`app.*`) need no permission. With nothing granted, Zanei still records which apps you used and when.
+- A permission is needed only while a feature that uses it is on. `zanei doctor` shows which features need which permission.
+- `input` and `browser` also use Accessibility to tie each event to the app and window it happened in.
+- Content snapshots (`capture.content_snapshot`) are switched on separately from `capture.sources`. They need Accessibility even when `window` is not a source. They do not need Input Monitoring.
+- Without `browser`, Chrome or Safari still needs Automation when your settings record typed text or snapshots in that browser.
 
 ## Screen Recording
 
-| Permission | System Settings item | Used for | Related event types |
-| --- | --- | --- | --- |
-| Screen Recording | Screen Recording (on macOS 15 and later: Screen & System Audio Recording) | Reading a window's text by text recognition when Accessibility exposes too little of it (macOS 14 or later) | `content.snapshot` with `source: "macos.ocr"` |
+Screen Recording is optional and used only while `capture.content_snapshot` is on. It lets Zanei read the text of a window from the screen when Accessibility exposes too little of it (macOS 14 or later). Snapshots read this way are `content.snapshot` events with `source: "macos.ocr"`. The [privacy model](/guides/privacy#content-snapshots-are-opt-in) describes what Zanei does with it and what it never stores.
 
-Screen Recording is optional and used only while `capture.content_snapshot` is on. What Zanei does with it, and what it never stores, is described in the [privacy model](/guides/privacy#content-snapshots-are-opt-in).
-
-- **When it is requested.** At startup, after the Accessibility and Input Monitoring steps have been answered or have timed out, the recorder requests Screen Recording once if it is not granted. It does not wait for your answer. With content snapshots off, it is never requested.
-- **Only one dialog.** macOS shows this dialog once per app. If you already had content snapshots on before upgrading to a release with this fallback, you see it once on the first start after upgrading. If you decline or miss it, later starts do not show it again: run `zanei doctor --fix`, which opens the Screen Recording pane and copies and reveals `Zanei.app` so you can add or switch on its row.
-- **After granting.** The grant takes effect after `zanei stop && zanei start`.
-- **Without it.** Accessibility snapshots continue unchanged; only the fallback is off. It never affects `permissions_ok`, `doctor`'s exit code, or `start`'s exit code. `zanei status` and `zanei doctor` show the fallback state (see the [CLI reference](/reference/cli#status)).
-- **Re-confirmation.** macOS may periodically ask you to confirm Zanei's Screen Recording access again. Declining turns the fallback off and leaves Accessibility snapshots unchanged.
+- At startup, the recorder asks for it once, after the Accessibility and Input Monitoring steps. With content snapshots off, it never asks.
+- macOS shows this dialog only once per app. If you declined or missed it, run `zanei doctor --fix`. It opens the Screen Recording pane, copies the location of `Zanei.app`, and shows the app in Finder.
+- After granting, restart with `zanei stop && zanei start`.
+- Without it, Accessibility snapshots continue as before. Exit codes and `permissions_ok` do not change. `zanei status` and `zanei doctor` show the current state.
+- macOS may ask you from time to time whether Zanei should keep Screen Recording access. Declining turns off only reading from the screen.
 
 ## First-time setup
 
-The signed app bundle has the stable TCC identity `dev.zanei.recorder`. Permission dialogs identify it as `Zanei`. Accessibility adds a `Zanei` row automatically, but Input Monitoring may omit the row even after the dialog grant has taken effect. Use this order:
+Permission dialogs name the app `Zanei`. Accessibility adds a `Zanei` row automatically. Input Monitoring may show no row even after you grant it in the dialog.
 
-1. Run `zanei start`. On a fresh setup, the normal dialog order is Accessibility → grant → Input Monitoring. The recorder waits up to two minutes for Accessibility to be granted and does not request Input Monitoring during that wait. After Accessibility is granted, or when the two-minute limit is reached, it requests Input Monitoring; the limit exists so that users who decline Accessibility still get a chance to grant Input Monitoring. macOS may show the Input Monitoring dialog next, but on many systems it does not. If it does not appear, continue to step 3 and use `zanei doctor --fix` to add the app manually. When content snapshots are on, the optional [Screen Recording](#screen-recording) request follows. Each permission is requested only once during that startup. If `start` exits with code 3, the daemon has started and its heartbeat reported the missing permissions; it remains running. While a first-run permission dialog is awaiting a response, `zanei doctor` may report Automation as `not_determined`; respond to the dialog, then run it again.
-2. Open the matching pane below. Switch the automatically added Accessibility row ON. If Input Monitoring lists `Zanei`, switch that row ON; absence of that row alone does not mean the dialog grant failed.
-3. To manage an omitted Input Monitoring permission from the list, click `+` and select the installed `Zanei.app`. While the permission is still reported missing, `zanei doctor --fix` opens the pane, copies the exact resolved `Zanei.app` root, and reveals the same app in Finder. Press Command-Shift-G in the file dialog and paste that path. A manually added bundle entry persists.
-4. Run `zanei stop && zanei start` so the recorder picks up the grants.
-5. Run `zanei doctor` to verify the state enforced for the recorder itself. Its recorder-reported result is authoritative even when Input Monitoring has no row.
+1. Run `zanei start`. The Accessibility dialog comes first. Once you grant it, or after two minutes without a grant, the recorder asks for Input Monitoring. On many Macs that dialog does not appear; if so, go to step 3. With content snapshots on, Screen Recording is asked for last. Each permission is asked for at most once per start.
+2. Open System Settings → Privacy & Security and switch on `Zanei` under Accessibility. If Input Monitoring lists `Zanei`, switch it on too.
+3. If Input Monitoring has no row, run `zanei doctor --fix`. It opens the pane, copies the location of `Zanei.app`, and shows the app in Finder. Click `+` in the list, press Command-Shift-G in the file dialog, and paste the location. A row added this way stays.
+4. Restart with `zanei stop && zanei start` so the recorder picks up the grants.
+5. Check with `zanei doctor`. Its result comes from the recorder itself and is correct even when Input Monitoring shows no row.
 
-| Permission | Location |
+:::note
+- When the recorder reports a missing required permission, `start` exits with code 3. If `start` stops waiting before the recorder has reported, it can exit with 0 (see the [CLI reference](/reference/cli#start)). Either way the recorder keeps running, so you can grant the permissions and restart.
+- Automation is not asked for at startup. macOS asks the first time Zanei contacts Chrome or Safari. Before you answer that first dialog, `zanei doctor` may show Automation as `not_determined`; answer it and run `doctor` again.
+:::
+
+| Permission | Location in System Settings |
 | --- | --- |
 | Accessibility | Privacy & Security → Accessibility |
 | Input Monitoring | Privacy & Security → Input Monitoring |
-| Automation | Privacy & Security → Automation (macOS asks on the first Apple Event; Zanei does not request it at startup) |
-| Screen Recording (optional) | Privacy & Security → Screen Recording, or Screen & System Audio Recording on macOS 15 and later |
+| Automation | Privacy & Security → Automation |
+| Screen Recording (optional) | Privacy & Security → Screen Recording (Screen & System Audio Recording on macOS 15 and later) |
 
-Granting is always your own action: `zanei doctor --fix` opens the required panes and explains the relevant controls. Its exact behavior is described below.
+You always grant permissions yourself. Zanei never grants them for you and never edits the macOS permission database.
 
 ## Verify with `doctor`
 
 ```bash
 zanei doctor
-```
-
-While a recorder heartbeat is fresh, `doctor` reports that recorder's own permission state. Otherwise it probes from the `doctor` process and adds a human-readable note that the recorder must be started to see its own permissions. If anything is missing, it explains what to grant and exits with code 3.
-
-```bash
 zanei doctor --fix
-```
-
-`--fix` opens missing required-permission panes one at a time. When more than one pane is needed,
-it waits for Return between panes and does not wait after the final pane. `--json --fix` is accepted:
-Zanei prints the JSON report first, then runs the same interactive guide when a required permission
-is missing, so stdout is not JSON-only. When Accessibility or Input Monitoring is missing, the
-guide copies the symlink-resolved `Zanei.app` root, or the executable for an unbundled installation,
-and reveals that same target in Finder. For Automation, it directs you to the app/executable
-running the recorder and its `Google Chrome` or `Safari` toggle. This requester may differ from
-the diagnostic executable. Automation alone does not copy a path or reveal a Finder target,
-and restarting does not promise another permission dialog after denial. When content snapshots are on and the
-recorder reports Screen Recording as not granted, the guide also opens that pane and copies and
-reveals the same `Zanei.app` target; this optional pane does not change the exit code. When
-nothing is missing, `--json --fix` prints only JSON.
-
-### For agents and scripts: `--json`
-
-```bash
 zanei doctor --json
 ```
 
-```json
-{
-  "ok": false,
-  "reported_by_recorder": true,
-  "capture_sources": ["app", "window", "ui", "input", "browser", "audio_input"],
-  "capabilities": {
-    "read_accessibility_tree": {
-      "state": "available", "required": true,
-      "required_for": ["window.focus", "window.title", "ui.focus", "ui.click", "ui.value", "content.snapshot"],
-      "detail": { "platform": "macos", "permission": "accessibility", "status": "granted", "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility" }
-    },
-    "observe_input": {
-      "state": "action_required", "required": true,
-      "required_for": ["input.key", "input.scroll", "clipboard.copy", "clipboard.paste", "ui.click"],
-      "detail": { "platform": "macos", "permission": "input_monitoring", "status": "denied", "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent" }
-    },
-    "automate_browser": {
-      "state": "deferred", "required": true,
-      "detail": { "platform": "macos", "permission": "automation", "status": "not_determined", "settings_url": "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation", "target_bundle_id": "com.google.Chrome" }
-    }
-  }
-}
-```
+`zanei doctor` shows the permission state reported by the running recorder. When no recorder is running, it checks its own process and says so. If a required permission is missing, it explains how to grant it and exits with code 3.
 
-Capability `state` is `available`, `action_required`, or `deferred`. The nested macOS `detail` carries the native permission name and status, System Settings URL, and optional target bundle ID. `reported_by_recorder` distinguishes a recorder heartbeat from a local-process probe. Missing permissions use the dedicated exit code 3, so agents and scripts can detect a permission problem without parsing output (see [exit codes](/reference/cli#exit-codes)).
+`--fix` opens the pane for each missing permission, one at a time, and waits for Return before the next one. For Accessibility, Input Monitoring, and Screen Recording, it copies the location of `Zanei.app` and shows it in Finder. For Automation, it tells you to switch on `Google Chrome` or `Safari` for the app that runs the recorder.
+
+`--json` is for agents and scripts. Exit code 3 tells them a permission is missing without parsing the output. The [CLI reference](/reference/cli#doctor) describes the output and every field.
 
 ## Remove or reset permissions
 
-If a pane contains a `Zanei` row, delete it to remove that permission. Alternatively, stop Zanei and run the service-specific reset for each decision you want to clear before starting it again:
+To remove a permission, delete the `Zanei` row from its pane. To clear the decision itself, stop Zanei, reset only the permissions you want to clear, and start it again:
 
 ```bash
 zanei stop
@@ -122,18 +81,14 @@ tccutil reset ScreenCapture dev.zanei.recorder
 zanei start
 ```
 
-Run these bundle-ID resets while Zanei is still installed. `tccutil` can resolve only a bundle registered with LaunchServices, so the commands cannot address `dev.zanei.recorder` after uninstalling it. They also do not address a raw, unbundled `cargo install` executable.
+Run these resets before uninstalling Zanei. `tccutil` can find only an app that is installed.
 
 ## Permissions and code signing
 
-macOS ties permissions to the signed app identity. Release artifacts contain the signed, notarized, and stapled `Zanei.app`; the Homebrew formula installs that same app under `libexec` and exposes a CLI symlink. Both execute `Zanei.app/Contents/MacOS/zanei`, so TCC attributes access to `dev.zanei.recorder` across upgrades.
+macOS ties permissions to a signed app. The released `Zanei.app` is signed and notarized and receives permissions as `dev.zanei.recorder`. Homebrew installs the same app, so grants survive upgrades.
 
 :::warning[Building from source]
-A locally bundled app signed with `-` has an ad-hoc identity, so you may need to re-grant permissions after each rebuild. A raw `cargo install` binary has no app bundle identity: an entry added with `+` may not persist, and the bundle-ID reset commands cannot address it. Use the app bundle distribution for stable permission management.
+- An app you bundle yourself with an ad-hoc signature may need the permissions granted again after each rebuild.
+- A plain `cargo install` binary is not an app bundle. A row added with `+` may not stay, and the resets above do not apply to it.
+- Use the released app for permissions that stay put.
 :::
-
-## Scope
-
-- Zanei asks macOS to present Accessibility and Input Monitoring decisions, and Screen Recording while content snapshots are on, but it never grants permissions or touches the TCC database. The reset commands above are explicit user actions. Automation remains tied to the first real Apple Event.
-- Each recorder requests required missing permissions only once at startup. It does not repeatedly prompt during the same run.
-- A background `start` with missing permissions exits with code 3 after the recorder reports them. The daemon remains running in a degraded state; after granting, restart it with `zanei stop && zanei start`.

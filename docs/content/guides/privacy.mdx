@@ -1,18 +1,18 @@
 ---
 title: Privacy model
-description: What is recorded, what is not, and the layers that keep sensitive data out of the store.
+description: What Zanei records, what it does not, and the layers that keep sensitive data out of the store.
 ---
 
-Zanei records what you do on your computer. Because that data is sensitive, the defaults are conservative and each layer below applies without configuration.
+Zanei records what you do on your computer. That data is sensitive, so the defaults are conservative, and each layer below works without any configuration.
 
 ## Defaults
 
-1. **No egress.** There is no feature that sends data anywhere. Everything stays in a local SQLite file.
-2. **No stored screenshots or video.** Zanei never stores screenshots or video. When content snapshots are on, Zanei asks once for the macOS Screen Recording permission. If you grant it, Zanei reads a window's text from its pixels whenever Accessibility exposes too little of it: it captures that one window in memory, recognizes the text on this Mac with Apple Vision, keeps only the text and its on-screen layout (position and colors), and discards the image immediately. Images are never written to disk or sent anywhere. Without Screen Recording, this fallback is off. Everything else comes from OS accessibility and event metadata.
-3. **No content by default.** Typing is recorded as "typing happened in this kind of field," not what was typed. Text shown in windows is not recorded. Typed content and content snapshots are separate opt-ins.
-4. **Capture-time filtering.** Events attributable to excluded apps are discarded before they reach the store. An unattributed clipboard change can still be stored with `app.name: "Unknown"` because it cannot be matched to the excluded app. Excluded Chrome sites produce no URL events or text-content bodies.
-5. **Read-only MCP exposure.** The [MCP server](/reference/mcp) is a read-only view. An agent connected only through MCP can read the timeline but cannot change what is recorded or edit filters.
-6. **Encrypted at rest.** The store file is encrypted. Its key is generated on the recorder's first start and kept in your login Keychain; it is not synced to iCloud Keychain. A copy of the file in a backup, a sync folder, or on another machine cannot be read without it, and deleting the key makes every copy unreadable.
+1. **No egress.** Zanei has no feature that sends data anywhere. Everything stays in a local SQLite file.
+2. **No stored screenshots or video.** Zanei reads OS accessibility and event metadata. The one exception applies only when content snapshots are on and you have granted Screen Recording: for a window whose text Accessibility barely exposes, Zanei reads the text from the screen. It captures that one window in memory, recognizes the text on this Mac with Apple Vision, keeps only the text and its on-screen layout (position and colors), and discards the image immediately. Images are never written to disk or sent anywhere.
+3. **No content by default.** Typing is recorded as the fact that you typed in a certain kind of field. What you typed is not recorded, and neither is text shown in windows. Typed content and content snapshots are separate opt-ins.
+4. **Filtering before storage.** Events attributable to excluded apps are discarded before they reach the store. Excluded Chrome sites produce no URL events and no text bodies. Only a clipboard change that cannot be attributed to any app may still be stored, with `app.name: "Unknown"`, because it cannot be matched against the excluded apps.
+5. **Read-only MCP.** An agent connected only through the [MCP server](/reference/mcp) can read the timeline but cannot change what is recorded or edit filters.
+6. **Encrypted at rest.** The store file is encrypted. Its key is generated on the recorder's first start and kept in your login Keychain, without syncing to iCloud Keychain. A copy of the file in a backup, a sync folder, or on another Mac cannot be read without the key, and deleting the key makes every copy unreadable.
 
 ## What is recorded with the default configuration
 
@@ -20,51 +20,66 @@ Zanei records what you do on your computer. Because that data is sensitive, the 
 | --- | --- |
 | Which app is frontmost, and when it changes | Screenshots or screen video |
 | Window titles and focus changes | Keystroke content (only the fact of typing and the field type) |
-| UI interactions (clicks, focus moves) as element metadata | Values of password fields (`AXSecureTextField`), excluded at the source |
-| The fact of typing, scrolling, and clipboard use | URLs, tab info, and text-content bodies from Chrome Incognito windows |
+| UI interactions (clicks, focus moves) as element metadata | Values of password fields (`AXSecureTextField`) |
+| The fact of typing, scrolling, and clipboard use | URLs, tab info, and text bodies from Chrome Incognito windows |
 | Chrome URLs and tab titles (normal windows only) | Events attributable to excluded apps (password managers by default) |
 | Which app used the microphone, and when (the sound is not recorded) | Text shown in app windows (`content.snapshot`) |
 |  | Audio, microphone device names, or input levels |
 
 ## Typed content is opt-in
 
-Setting `capture.text_content = true` in the [configuration](/reference/config) enables recording of authorized typed characters (`input.key`), text inserted into fields (`ui.value.data.text`), and clipboard contents. For free-text fields, Zanei captures only the difference inserted within 3 seconds after a keystroke or paste in the same app and focused element; it does not capture the displayed document or the field's full value. While you keep typing, changes are batched and recorded after a 1-second pause or at most every 5 seconds. Clipboard copy text requires a matching Command-C from the same process within 500 milliseconds. `element.value` stays null for free-text and unknown elements; only an allow-list of known-safe non-text controls (buttons, checkboxes, sliders) provides it. During first-time setup, if `capture.text_content` is not yet explicit in `config.toml`, an interactive background `start` asks you to choose once; the default is no (the exact conditions are in the [CLI reference](/reference/cli#start)). You can change it later with `zanei config set capture.text_content <true|false>`.
+Setting `capture.text_content = true` in the [configuration](/reference/config) also records typed characters (`input.key`), text added to fields (`ui.value.data.text`), and clipboard contents.
 
-Whenever Zanei attaches its observer to an app, it reads that application element's role, the same read any assistive client performs. Chromium-based apps, including Electron ones, treat that read as the signal to build their accessibility tree, which is what lets macOS Accessibility classify their input fields; other native apps are unaffected. While a content opt-in is on, Zanei also tries to set `AXManualAccessibility` on every app the filters allow for that opt-in, not only Electron ones: Electron apps build their tree in response, and apps that do not support the attribute report it as unsupported and are unaffected. Building the tree can add a small performance cost in the affected apps.
+- Zanei records only the text added to a field right after a keystroke or paste that it recorded in the same app and field. It never records the displayed document or the field's full value.
+- Copied text is recorded only for a clipboard change right after Command-C in the same app.
+- `element.value` is set only for controls classified as safe, such as buttons, checkboxes, and sliders. It stays null for text fields and unknown elements.
+- The [event reference](/reference/events#uivalue-in-detail) defines the exact timing rules.
 
-If you opt in:
+During first-time setup, if `config.toml` does not set this option yet, an interactive `start` asks you once whether to record typed content. The default is no (the exact conditions are in the [CLI reference](/reference/cli#start)). You can change it later with `zanei config set capture.text_content <true|false>`.
 
-- Password fields remain excluded; secure fields are dropped at capture time.
-- If Accessibility cannot confirm a known non-secure input field, `input.key.text` and pasted text remain null.
-- Value changes outside a 3-second authorization window opened by a confirmed keystroke or paste are not recorded as text. Rejected inputs do not open a window.
-- Chrome Incognito and website-filtered windows keep text-content bodies null. Window titles and interaction metadata can remain.
-- Chrome text and snapshot bodies are written only after Zanei confirms, from an observation made after the input, that the window still shows an allowed site. Text typed or shown immediately before switching to an excluded or Incognito tab is omitted.
-- Unknown UI elements do not provide `element.value`.
-- In apps that expose a field's value but post no change notifications, Zanei reads the focused field only shortly after your input, never periodically while you are idle. Input made before Zanei has found the field authorizes nothing; the first value it reads is the starting point.
-- `input.key.text` is null while an input method (IME) is active and when the input-source type is unknown; committed text can be captured only as an authorized `ui.value.data.text` difference.
-- Voice input does not itself open an authorization window because it has no recorded keystroke or paste trigger. If voice text is inserted while a 3-second window opened by a preceding recorded keystroke or paste for the same app and focused-element generation is still active, that text can be included in the authorized `ui.value.data.text` difference.
-- [Redactors](#redaction) replace recognizable matches for enabled rules; they do not make captured text anonymous.
+Even with the opt-in on, Zanei does not record:
+
+- Password fields.
+- Typed or pasted text in a field that Accessibility cannot confirm as a known non-password input field.
+- Value changes that come too long after a recorded keystroke or paste. Input that Zanei did not record never makes a change recordable.
+- Typed characters (`input.key.text`) while an input method (IME) is active or the input-source type is unknown. Committed text can still be recorded as text added to the field.
+- Text bodies in Chrome Incognito windows and on excluded sites. Window titles and interaction metadata can remain. In Chrome, Zanei writes text only after confirming, from an observation made after the input, that the window still shows an allowed site. Text typed or shown right before switching to an excluded or Incognito tab is left out.
+
+Also note:
+
+- In apps that do not announce value changes, Zanei reads the focused field only shortly after your input, never while you are idle.
+- Voice input on its own does not make text recordable. Voice text inserted into the same field right after a recorded keystroke or paste can be recorded.
+- [Redactors](#redaction) replace values that match known patterns. They do not make captured text anonymous.
 
 :::danger
-With `text_content` enabled, captured text stays in your local store for the retention window. Pair it with [filters](/guides/filters) and a short `retention_hours`.
+With `text_content` on, captured text stays in your local store for the retention period. Pair it with [filters](/guides/filters) and a short `retention_hours`.
 :::
 
-In 0.3.0, the default `[filter.text_content]` scope excludes Safari, Firefox, Brave, Edge, Vivaldi, and Arc because their private windows cannot be identified reliably. This also applies to users upgrading with `capture.text_content = true`: typed and copied bodies in those browsers become null by default, while the events and non-content facts remain. You can change the editable defaults after reviewing the warning from `zanei filter`.
+### Effect on other apps
+
+When Zanei starts observing an app, it reads the app's role, the same read any assistive app performs. Chromium-based apps, including Electron apps, take that read as the signal to build their accessibility tree, which lets macOS classify their input fields. Other apps are unaffected.
+
+While either content opt-in is on, Zanei also tries to set `AXManualAccessibility` on every app the filters allow for that opt-in. Electron apps build their tree in response. Apps that do not support the attribute are unaffected. Building the tree can make the affected apps slightly slower.
 
 ## Content snapshots are opt-in
 
-`capture.content_snapshot = true` records the text shown in the visible part of the frontmost window. A snapshot is considered after the window settles, after you click, scroll, or type in it and then pause, periodically while you remain active in it, and when you leave it. Clicks count only while `capture.sources` includes `ui`, and scrolling and typing only while it includes `input`. Each event contains at most 32 KiB of UTF-8 text. `data.cutoff` reports `time`, `nodes`, `bytes`, or `stopped` when collection ends early, and is null when it completes.
+`capture.content_snapshot = true` records the text shown in the visible part of the frontmost window. A snapshot is considered when the window settles, when you click, scroll, or type in it and then pause, at intervals while you keep working in it, and when you leave it. Clicks count only while `capture.sources` includes `ui`, and scrolling and typing only while it includes `input`. The [event reference](/reference/events#contentsnapshot-in-detail) defines the size limit and how a snapshot that ended early is marked.
 
-Zanei reads this text through macOS Accessibility. Some apps draw their own text and expose little of it to Accessibility. For those windows, Zanei can use text recognition (OCR) instead, as described under [Defaults](#defaults). The fallback runs only when all of these hold:
+Zanei reads this text through macOS Accessibility. Some apps draw their own text and expose little of it. For those windows, Zanei can read the text from the screen as described under [Defaults](#defaults). It does so only when both of these hold:
 
 - the optional [Screen Recording permission](/guides/permissions#screen-recording) is granted and the Mac runs macOS 14 or later;
-- for that window and that snapshot, a substantial part of the window consists of elements that exist to show content but expose no text to Accessibility.
+- a substantial part of the window consists of elements that exist to show content but expose no text to Accessibility.
 
-The fallback follows the same snapshot triggers and the same spacing between saved snapshots as Accessibility snapshots. When the window image has not changed since the last recognized snapshot, Zanei skips recognition and records nothing new. The decision is made per window from what Accessibility exposes, not from a list of apps. Windows whose text Accessibility exposes keep using Accessibility. When recognition fails or finds no text, the Accessibility text is recorded as it would be without the fallback. OCR snapshots carry `source: "macos.ocr"` and add each line's position and colors; recognized text can contain errors. The [event reference](/reference/events#contentsnapshot-in-detail) defines the shape.
+The decision is made per window from what Accessibility exposes. Windows whose text Accessibility exposes keep using Accessibility. When the window looks the same as at the last recognized snapshot, Zanei skips recognition and records nothing new. When recognition fails or finds no text, the Accessibility text is recorded. Snapshots read from the screen carry `source: "macos.ocr"` and add each line's position and colors. Recognized text can contain errors.
 
-Content snapshots are independent from typed-content capture and from `capture.sources`. Zanei does not read secure-field subtrees or the values of single-line input fields, and it takes no snapshot while Secure Input is active. However, text you typed can still appear after it is rendered elsewhere in the window or in a multi-line text area. Snapshots can also contain messages, documents, and other text written by other people.
+Content snapshots are separate from typed-content capture and from `capture.sources`.
 
-OCR snapshots follow every rule on this page with no exception: snapshot scope, built-in exclusions, Chrome private-window handling, Secure Input, `zanei pause`, the size limits, the daily limit, redaction, retention, and encryption. A window that is excluded or out of scope is never captured. Only the target window is captured; other windows, notifications, and overlays covering it are not part of the image. Recognized lines that fall inside a secure field or single-line input field are dropped. This masking works only for fields the app exposes to Accessibility: text typed into a field the app does not expose can appear in an OCR snapshot.
+- Zanei does not read inside password fields or the values of single-line input fields.
+- It takes no snapshot while Secure Input is active.
+- Text you typed can still appear when it is shown elsewhere in the window or in a multi-line text area.
+- Snapshots can contain messages, documents, and other text written by other people.
+
+Snapshots read from the screen follow every rule on this page: snapshot scope, built-in exclusions, Chrome private-window handling, Secure Input, `zanei pause`, the size and daily limits, redaction, retention, and encryption. An excluded or out-of-scope window is never captured. Only the target window is captured; windows, notifications, and overlays on top of it are not part of the image. Recognized lines inside a password field or single-line input field are dropped. This works only for fields the app exposes to Accessibility, so text typed into a field the app does not expose can appear in such a snapshot.
 
 Choose the scope before enabling the opt-in:
 
@@ -75,39 +90,39 @@ zanei config set capture.content_snapshot true
 zanei stop && zanei start
 ```
 
-The store remains encrypted and normal retention applies. A plaintext SQLite export includes snapshot bodies unless you exclude them with `--types`; protect it like any other sensitive export. If you share your screen, run `zanei pause` first when the visible text should not be recorded. On employer-managed devices, follow your organization's rules for third-party messages and documents.
+The store stays encrypted and normal retention applies. Files written by `zanei export` are not encrypted and include snapshot text unless you exclude it with `--types`; protect them like any other sensitive file. If you share your screen and the visible text should not be recorded, run `zanei pause` first. On an employer-managed Mac, follow your organization's rules for other people's messages and documents.
 
-The recorder stops creating snapshots after 128 MiB in a day, counting the line layout of OCR snapshots as well as their text. This is an in-memory backstop and restarts with the daemon. With the default 48-hour retention, it bounds snapshot text to about 256 MiB before database overhead when the daemon remains running; normal use is expected to be much lower because identical snapshots are not stored.
+The recorder stops creating snapshots after 128 MiB of snapshot text in a day, counting the line layout of snapshots read from the screen. The count is kept in memory and starts over when the recorder restarts. With the default 48-hour retention and a recorder that keeps running, this bounds snapshot text to about 256 MiB before database overhead. Identical snapshots are not stored twice, so normal use is much lower.
 
 ## Automatic exclusions
 
-- **Password fields** — anything macOS marks as a secure text field is dropped at the source.
-- **Chrome Incognito** — Chromium reports the window mode over AppleScript. Incognito windows produce no URL events, and text-content bodies remain null. There is no configuration knob.
-- **Built-in app exclusions** — password managers and credential stores (for example `1Password`, `Keychain Access`) are excluded by a hard-coded layer that cannot be lifted, not even with `include_only_apps`. It is separate from the editable `exclude_apps` defaults in `config.toml`.
+- **Password fields.** Anything macOS marks as a secure text field is dropped before it is recorded.
+- **Chrome Incognito.** Chrome reports the window mode over AppleScript. Incognito windows produce no URL events and no text bodies. There is no setting to change this.
+- **Built-in app exclusions.** Password managers and credential stores (for example `1Password` and `Keychain Access`) are always excluded, even with `include_only_apps`. This layer is separate from the editable `exclude_apps` defaults in `config.toml`.
 
 ## Embedded capture policies
 
 An application that embeds the recorder can add a [`[filter.capture_policy]`](/reference/config#filtercapture_policy) table to its own configuration. It narrows capture further: which browser URLs may be captured, and whether IDE `.env` files are blocked by window title.
 
-Which applications are recorded is not part of that table. It is decided by `filter.exclude_apps` and `filter.include_only_apps` — the same lists [`zanei filter`](/reference/cli#filter) manages — whether you run the recorder standalone or inside an embedding application. So `zanei filter exclude-app add Slack` keeps Slack out of the store in both cases, and one `only-app` entry switches to recording only the apps you listed.
+Which applications are recorded is decided by `filter.exclude_apps` and `filter.include_only_apps`, the same lists [`zanei filter`](/reference/cli#filter) manages, whether the recorder runs standalone or inside another application. So `zanei filter exclude-app add Slack` keeps Slack out of the store in both cases, and one `only-app` entry switches to recording only the apps you listed.
 
-A policy may also pin its own `allowed_apps` list, which is applied in addition to those two lists rather than instead of them. In every case the built-in exclusions above still cannot be lifted, and every filter, redactor, and retention rule on this page applies unchanged.
+A policy may also pin its own `allowed_apps` list, which applies on top of those two lists. In every case the built-in exclusions still apply, and every filter, redactor, and retention rule on this page applies unchanged.
 
 ## Redaction
 
-For values that are captured, redactors replace recognizable matches for enabled rules. The defaults are credit-card numbers and tokens (`redactors = ["credit_card", "token"]`). Email redaction remains available and works as before when you add `"email"` to the `filter.redactors` array, but it is not enabled by default because an email address is an addressing identifier, not a secret.
+For captured values, redactors replace matches of the enabled rules. The defaults are credit-card numbers and tokens (`redactors = ["credit_card", "token"]`). To redact email addresses too, add `"email"` to `filter.redactors`. It is off by default because an email address identifies a recipient and is usually not a secret.
 
-Redactors do not remove names, phone or fax numbers, or postal addresses. Use capture-time [filters](/guides/filters) to keep unwanted data out of the store and a short retention period to limit how long captured data remains; redaction is not the control that limits exposure. In OCR snapshots, redactors apply to `data.text` and to the text of every line in `data.lines`. Every event carries a `redaction` field recording whether rules were applied.
+Redactors do not remove names, phone or fax numbers, or postal addresses. To limit exposure, use [filters](/guides/filters) to keep data out of the store and a short retention period. In snapshots read from the screen, redactors apply to `data.text` and to the text of every line in `data.lines`. Every event has a `redaction` field that shows whether rules were applied.
 
 ## Limitations
 
-- **Private windows outside Chrome.** Safari, Firefox, Brave, Edge, Vivaldi, and Arc do not expose a reliable private-window signal to Zanei. They are therefore excluded by default from both `[filter.text_content]` and `[filter.content_snapshot]`. These defaults are editable, but removing one can record private-window text. Their window titles are still handled by the all-events `[filter]` scope; to suppress those too, exclude the browser there, for example `zanei filter exclude-app add com.apple.Safari`.
-- **Website scopes.** Website rules apply to Chrome and Safari. Safari URL filtering does not imply private-window detection. Other browsers are controlled by app scope.
-- **Window titles from Chrome Incognito and excluded-site windows.** Their text-content bodies remain null, but Accessibility can still record the title as a `window.title` event. To suppress titles too, exclude Chrome: `zanei filter exclude-app add com.google.Chrome`.
-- **Agents with shell access.** An agent with shell access can use the CLI to change recording settings, filters, and stored recordings, subject to the host's approval policy. The shipped skill instructs agents not to make these changes unless the user explicitly asks.
-- **Any process that can run `zanei` as you.** Encryption protects copies of the file, not the CLI. Anything running as your user can read the data, including an agent with shell access that can run `zanei export`; so can root or anything that reads process memory. Theft of the disk itself is covered by FileVault, not by Zanei.
-- **After an agent reads your data.** The MCP server and CLI do not send anything anywhere, but an agent that reads your timeline will typically send it to its LLM provider. That handoff is governed by the agent. The shipped skill instructs agents to narrow the time range before sending.
+- **Private windows outside Chrome.** Some browsers, such as Safari, give Zanei no reliable way to tell a private window. They are excluded by default from typed-content capture and content snapshots; the [filters guide](/guides/filters#default-browser-exclusions) lists them. You can change these defaults, but removing one can record text from private windows. Window titles are handled by the all-events `[filter]` scope; to drop titles too, exclude the browser there, for example `zanei filter exclude-app add com.apple.Safari`.
+- **Website rules.** Website rules apply to Chrome and Safari. Filtering Safari URLs does not detect private windows. Other browsers are controlled by app rules.
+- **Window titles from Chrome Incognito and excluded sites.** Their text bodies stay null, but Accessibility can still record the title as a `window.title` event. To drop titles too, exclude Chrome: `zanei filter exclude-app add com.google.Chrome`.
+- **Agents with shell access.** An agent with shell access can use the CLI to change recording settings, filters, and stored records, subject to the host's approval policy. The shipped skill tells agents not to make these changes unless the user explicitly asks.
+- **Any process that can run `zanei` as you.** Encryption protects copies of the file. Anything running as your user can read the data through the CLI, including an agent with shell access that can run `zanei export`; so can root or anything that reads process memory. FileVault protects against theft of the disk itself.
+- **After an agent reads your data.** The MCP server and CLI send nothing anywhere, but an agent that reads your timeline usually sends it to its LLM provider. That handoff is the agent's responsibility. The shipped skill tells agents to narrow the time range before sending.
 
 ## Intended use
 
-Zanei records your own activity on your own machine. It is not built for monitoring others, and using it that way may be illegal in your jurisdiction. On an employer-managed device, follow your organization's policies.
+Zanei records your own activity on your own Mac. It is not built for monitoring other people, and using it that way may be illegal where you live. On an employer-managed device, follow your organization's policies.
