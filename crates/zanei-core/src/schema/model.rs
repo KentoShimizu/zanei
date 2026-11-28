@@ -243,7 +243,7 @@ impl Event {
             .id
             .strip_prefix("evt_")
             .ok_or("event id must start with evt_")?;
-        if !is_valid_ulid_text(ulid) || ulid.parse::<ulid::Ulid>().is_err() {
+        if !is_canonical_ulid(ulid) {
             return Err("event id must contain a valid ULID");
         }
         OffsetDateTime::parse(&self.ts, &Rfc3339).map_err(|_| "event ts must be RFC3339")?;
@@ -361,6 +361,12 @@ fn is_dotted_identifier(value: &str) -> bool {
         && name
             .bytes()
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+/// A ULID in canonical text: 26 uppercase Crockford base32 characters, the first 0–7. The
+/// `ulid` crate alone accepts lowercase and wraps a first character above 7.
+pub(super) fn is_canonical_ulid(value: &str) -> bool {
+    is_valid_ulid_text(value) && value.parse::<ulid::Ulid>().is_ok()
 }
 
 fn is_valid_ulid_text(value: &str) -> bool {

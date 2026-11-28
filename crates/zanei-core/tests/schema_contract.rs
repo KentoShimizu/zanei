@@ -97,6 +97,10 @@ fn schema_and_rust_accept_the_same_boundary_corpus() {
     segment_with_window["window"] = window();
     let mut segment_with_v1 = envelope("transcript.segment", segment.clone());
     segment_with_v1["v"] = json!(1);
+    let mut lowercase_call_id = envelope("transcript.stop", json!({ "reason": "call_ended" }));
+    lowercase_call_id["data"]["call_id"] = json!(CALL_ID.to_lowercase());
+    let mut overflowing_call_id = lowercase_call_id.clone();
+    overflowing_call_id["data"]["call_id"] = json!("call_81JD0000000000000000000000");
     let mut start_without_window = envelope(
         "transcript.start",
         json!({ "call_id": CALL_ID, "locale": "en-US", "site": null }),

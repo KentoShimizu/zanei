@@ -1,5 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::model::is_canonical_ulid;
 use super::payload::deserialize_required_nullable;
 
 const CALL_ID_PREFIX: &str = "call_";
@@ -24,7 +25,7 @@ impl CallId {
     pub fn parse(value: &str) -> Result<Self, InvalidCallId> {
         value
             .strip_prefix(CALL_ID_PREFIX)
-            .filter(|ulid| ulid.len() == 26 && ulid.parse::<ulid::Ulid>().is_ok())
+            .filter(|ulid| is_canonical_ulid(ulid))
             .map(|_| Self(value.to_owned()))
             .ok_or_else(|| InvalidCallId(value.to_owned()))
     }
@@ -112,6 +113,9 @@ mod tests {
             "evt_01JD0000000000000000000000",
             "call_01JD000000000000000000000",
             "call_01JD0000000000000000000000 ",
+            "call_01jd0000000000000000000000",
+            "call_81JD0000000000000000000000",
+            "call_01JD00000000000000000000L0",
             "call_../../etc",
         ] {
             assert!(CallId::parse(invalid).is_err(), "{invalid:?} was accepted");
