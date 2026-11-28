@@ -79,7 +79,9 @@ fn redact_payload(data: &mut EventData, rule: RedactorKind) -> bool {
         | EventData::WindowFocus(_)
         | EventData::UiFocus(_)
         | EventData::UiClick(_)
-        | EventData::InputScroll(_) => false,
+        | EventData::InputScroll(_)
+        | EventData::AudioInputStart(_)
+        | EventData::AudioInputStop(_) => false,
     }
 }
 

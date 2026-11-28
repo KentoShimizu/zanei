@@ -219,7 +219,9 @@ pub fn suppress_text_content(data: &mut EventData, element: &mut Option<Element>
         | EventData::UiFocus(_)
         | EventData::UiClick(_)
         | EventData::InputScroll(_)
-        | EventData::BrowserNavigate(_) => {}
+        | EventData::BrowserNavigate(_)
+        | EventData::AudioInputStart(_)
+        | EventData::AudioInputStop(_) => {}
     }
 }
 

@@ -32,7 +32,7 @@ Use [`zanei config set`](/reference/cli#config) for `capture.text_content`, `cap
 
 ```toml config.toml
 [capture]
-sources = ["app", "window", "ui", "input", "browser"]
+sources = ["app", "window", "ui", "input", "browser", "audio_input"]
 text_content = false            # content capture is an explicit opt-in
 content_snapshot = false        # text shown in the frontmost window is a separate opt-in
 
@@ -70,7 +70,7 @@ Validation runs after omitted settings are filled with their defaults. Only the 
 
 | Key | Accepted values |
 | --- | --- |
-| `capture.sources` | Zero or more of `app`, `window`, `ui`, `input`, `browser`; no duplicates |
+| `capture.sources` | Zero or more of `app`, `window`, `ui`, `input`, `browser`, `audio_input`; no duplicates |
 | `capture.text_content` | TOML boolean; `config set` accepts exactly `true` or `false` |
 | `capture.content_snapshot` | TOML boolean; `config set` accepts exactly `true` or `false`. Enabling it shows the current scope and asks `[y/N]`; see the [CLI reference](/reference/cli#config) |
 | `filter.exclude_apps`, `filter.include_only_apps` | Strings; each non-empty, no leading or trailing whitespace, unique within the list ignoring case. `filter ... add` of a value already present (including a case-only variant) is a no-op (code 0) |
@@ -84,7 +84,7 @@ Validation runs after omitted settings are filled with their defaults. Only the 
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `sources` | `["app", "window", "ui", "input", "browser"]` | Which event families to capture. Without `browser`, browser Automation is required for eligible content snapshots or when `text_content` is enabled with `ui` or `input`; `window` alone does not require it (see [permissions](/guides/permissions)) |
+| `sources` | `["app", "window", "ui", "input", "browser", "audio_input"]` | Which event families to capture. Without `browser`, browser Automation is required for eligible content snapshots or when `text_content` is enabled with `ui` or `input`; `window` alone does not require it (see [permissions](/guides/permissions)). `audio_input` records which app starts and stops using audio input (`audio_input.start` / `audio_input.stop`), never audio, and needs no permission |
 | `text_content` | `false` | Capture typed/field content (`ui.value`, `input.key`, clipboard contents). Off by default; see the [privacy model](/guides/privacy) |
 | `content_snapshot` | `false` | Capture the text shown in the frontmost window as `content.snapshot`, from Accessibility or the text-recognition (OCR) fallback when Screen Recording is granted (see the [privacy model](/guides/privacy#content-snapshots-are-opt-in)). Independent from `sources` and `text_content`; even with `window` absent from `sources`, this opt-in requires Accessibility and can record snapshots. Restart required |
 

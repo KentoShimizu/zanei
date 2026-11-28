@@ -139,11 +139,19 @@ fn unique_redactors(values: &[RedactorKind]) -> Result<(), ConfigError> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::Config;
+    use super::super::{CaptureSource, Config, ConfigError};
 
     #[test]
     fn rejects_duplicate_sources_and_redactors() {
         assert!(Config::from_toml("[capture]\nsources = [\"app\", \"app\"]").is_err());
+        assert!(matches!(
+            Config::from_toml("[capture]\nsources = [\"audio_input\", \"audio_input\"]"),
+            Err(ConfigError::DuplicateValue { field: "capture.sources", value })
+                if value == "audio_input"
+        ));
+        let audio_only = Config::from_toml("[capture]\nsources = [\"audio_input\"]")
+            .expect("audio_input is a capture source");
+        assert_eq!(audio_only.capture.sources, [CaptureSource::AudioInput]);
         assert!(Config::from_toml("[filter]\nredactors = [\"email\", \"email\"]").is_err());
     }
 

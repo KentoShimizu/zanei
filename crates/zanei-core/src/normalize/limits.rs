@@ -45,7 +45,9 @@ pub(crate) fn enforce_size_limits(event: &mut Event) {
         | EventData::WindowFocus(_)
         | EventData::UiFocus(_)
         | EventData::UiClick(_)
-        | EventData::InputScroll(_) => false,
+        | EventData::InputScroll(_)
+        | EventData::AudioInputStart(_)
+        | EventData::AudioInputStop(_) => false,
     };
 
     if truncated {

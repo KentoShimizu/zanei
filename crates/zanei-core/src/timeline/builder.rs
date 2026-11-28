@@ -336,13 +336,22 @@ fn dominant_app(session: &RawSession) -> String {
         return session.app_name().unwrap_or_default().to_owned();
     }
     let mut dwell = BTreeMap::<String, i128>::new();
+    // Microphone use belongs to whichever app holds the input, often one in the background,
+    // so the time after it stays with the app the session was already in.
+    let mut current = session.events[0].event.app.name.as_str();
     for (index, item) in session.events.iter().enumerate() {
+        if !matches!(
+            item.event.data,
+            EventData::AudioInputStart(_) | EventData::AudioInputStop(_)
+        ) {
+            current = &item.event.app.name;
+        }
         let next = session
             .events
             .get(index + 1)
             .map_or(item.at, |value| value.at);
         let nanos = (next - item.at).whole_nanoseconds().max(1);
-        *dwell.entry(item.event.app.name.clone()).or_default() += nanos;
+        *dwell.entry(current.to_owned()).or_default() += nanos;
     }
     dwell
         .into_iter()

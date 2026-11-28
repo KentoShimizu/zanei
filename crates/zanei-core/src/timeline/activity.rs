@@ -5,7 +5,9 @@ use crate::schema::{Event, EventData, InputKeyKind};
 const MAX_ACTIVITIES: usize = 5;
 
 pub(super) fn summarize(events: &[Event], app: &str) -> Vec<String> {
-    let mut activities = browser_activities(events);
+    // Microphone use comes first: a session holds few such events, and they survive truncation.
+    let mut activities = audio_input_activities(events);
+    activities.extend(browser_activities(events));
     activities.extend(editing_activities(events));
     activities.extend(shortcut_activities(events));
     activities.extend(clipboard_activities(events));
@@ -55,8 +57,38 @@ pub(super) fn describe(event: &Event) -> String {
                 || "Changed window title".to_owned(),
                 |title| format!("Viewed \"{title}\""),
             ),
+        // The app using the microphone need not be the session's app, so the phrase names it.
+        EventData::AudioInputStart(_) => event
+            .window
+            .as_ref()
+            .and_then(|window| window.title.as_ref())
+            .map_or_else(
+                || format!("{} started using the microphone", event.app.name),
+                |title| {
+                    format!(
+                        "{} started using the microphone in \"{title}\"",
+                        event.app.name
+                    )
+                },
+            ),
+        EventData::AudioInputStop(_) => {
+            format!("{} stopped using the microphone", event.app.name)
+        }
         _ => event.event_type.clone(),
     }
+}
+
+fn audio_input_activities(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter(|event| {
+            matches!(
+                event.data,
+                EventData::AudioInputStart(_) | EventData::AudioInputStop(_)
+            )
+        })
+        .map(describe)
+        .collect()
 }
 
 fn browser_activities(events: &[Event]) -> Vec<String> {

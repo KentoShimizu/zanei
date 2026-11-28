@@ -129,7 +129,7 @@ recorder が画面収録を未許可と報告している場合、`--fix` は画
 {
   "ok": false,
   "reported_by_recorder": true,
-  "capture_sources": ["app", "window", "ui", "input", "browser"],
+  "capture_sources": ["app", "window", "ui", "input", "browser", "audio_input"],
   "capabilities": {
     "read_accessibility_tree": {
       "state": "available", "required": true,
@@ -348,7 +348,7 @@ zanei status --json
   "store_write_state": "healthy",
   "degraded": {},
   "store": { "path": "~/.local/state/zanei/store.sqlite", "size_bytes": 5242880, "retention_hours": 48, "oldest_event_ts": "2026-08-14T09:00:00.000Z", "encryption": "sqlcipher" },
-  "capture": { "sources": ["app", "window", "ui", "input", "browser"], "text_content": false, "content_snapshot": false, "ocr": null },
+  "capture": { "sources": ["app", "window", "ui", "input", "browser", "audio_input"], "text_content": false, "content_snapshot": false, "ocr": null },
   "permissions_ok": true
 }
 ```
