@@ -3,7 +3,7 @@ title: セットアップ
 description: エージェントごとに Zanei をつなぐ手順です。自動で設定できるものと、表示される手順に沿って自分で設定するものがあります。
 ---
 
-Zanei がエージェントに渡す指示は、`skills/SKILL.md` の 1 つのファイルにまとまっています。`zanei setup` は、CLI を使うどのエージェントにも、このファイルを中身を変えずに置きます。MCP については、エージェントごとの登録コマンドを表示します。設定ファイルに直接書き込むのは Claude Desktop だけです。opencode は、自分で書き込むための JSON を表示します。
+エージェント向けの指示は `skills/SKILL.md` の 1 つのファイルにまとまっています。`zanei setup` は、CLI を使うどのエージェントにも、このファイルを中身を変えずに置きます。MCP については、エージェントごとの登録コマンドを表示します。設定ファイルに直接書き込むのは Claude Desktop だけです。opencode は、自分で書き込むための JSON を表示します。
 
 ```bash
 zanei setup --agent <claude|codex|opencode|hermes|pi|claude-desktop> [--scope project|user] [--print]

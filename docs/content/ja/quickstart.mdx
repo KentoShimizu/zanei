@@ -74,7 +74,7 @@ zanei setup --agent claude
 
 ## 記録の既定の設定
 
-- データは手元の SQLite のファイル（`~/.local/state/zanei/store.sqlite`）に保存され、外には送られません。
+- データはこの Mac の SQLite のファイル（`~/.local/state/zanei/store.sqlite`）に保存され、外には送られません。
 - キー入力の内容は、最初の `start` で記録すると答えた場合だけ記録します。既定は記録しない設定で、`zanei config set capture.text_content <true|false>` で変えられます。
 - 前面のウィンドウに表示されたテキストは、既定では記録しません。`zanei config set capture.content_snapshot true` で記録を始められます。
 - マイクについては、どのアプリがいつ使ったかだけを記録し、音は記録しません。macOS 26 以降の Apple silicon では、通話ごとに文字起こしするか確認し、許可した通話の文字だけを保存します（[通話の文字起こし](/ja/guides/privacy#通話の文字起こし)）。
