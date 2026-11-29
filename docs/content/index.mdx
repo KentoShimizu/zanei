@@ -1,9 +1,7 @@
 ---
-title: What is Zanei?
-description: An open-source computer context layer for agents. It records your on-screen activity locally and turns it into LLM-ready timelines.
+title: About Zanei
+description: Zanei (残映, zan-ei) is a computer context layer for agents. It records what you do on your computer from OS-level events and outputs it as a timeline.
 ---
-
-**Zanei** (残映, *zan-ei*) records what you do on your computer from OS-level events and lets AI agents read it back directly.
 
 :::note[Platform support]
 Zanei currently runs on **macOS** only (Apple Silicon and Intel).
@@ -40,6 +38,7 @@ Activity history is sensitive data, so the defaults are conservative:
 | --- | --- |
 | Local-only, encrypted at rest | There is no network path for sending your data anywhere. The store file is encrypted; the key stays in your login Keychain. |
 | No stored screenshots or video | Zanei never stores screenshots or video. When content snapshots are on and you have granted Screen Recording, Zanei reads text from a window's pixels if Accessibility exposes too little of it. It reads that one window in memory, recognizes the text on this Mac, keeps only the text with its position and colors, and discards the image immediately. Images are never written to disk or sent anywhere. The [privacy model](/guides/privacy#content-snapshots-are-opt-in) lists the exact conditions. |
+| No stored audio | Zanei never stores audio. For microphone use it records only which app and when. When an app keeps using the microphone for 5 seconds, Zanei asks whether to transcribe that call, and transcribes it only after you accept. The sound stays in memory and is never written to disk or sent anywhere. Only the text is stored, and filters, pause, retention, and encryption apply to it. What you say while muted can be transcribed, and in a browser call the sound of other tabs can be included. You need the other people's consent. See [call transcription](/guides/privacy#call-transcription). |
 | No keystroke content by default | Only the fact that typing happened and the field type are recorded. Capturing content is an explicit opt-in. |
 | Sensitive data excluded | Password fields, Chrome Incognito URLs, and password managers are excluded by default. |
 | Short-lived retention | Events are deleted automatically after 48 hours by default. |
@@ -57,7 +56,7 @@ flowchart LR
   D --> F["MCP server<br/>(read-only)"]
 ```
 
-Zanei captures OS events such as app switches, window focus, UI interactions, and browser URL changes, normalizes them, applies privacy processing, and writes them to a **local SQLite store**. The CLI and the MCP server both read from that same store.
+Zanei captures OS events such as app switches, window focus, UI interactions, browser URL changes, and which app uses the microphone, normalizes them, applies privacy processing, and writes them to a **local SQLite store**. The CLI and the MCP server both read from that same store.
 
 ## Two interfaces
 
@@ -72,6 +71,7 @@ For agents, [`zanei setup`](/agents/setup) also provides a skill: instructions t
 
 - Release binaries are signed and notarized, with no external runtime dependencies. Install with `brew install kentoshimizu/tap/zanei`.
 - Browser URL capture supports **Google Chrome** and **Safari**. See the [event reference](/reference/events) for the reasoning and per-browser status.
+- Call transcription needs macOS 26 or later on Apple silicon. Calls in a browser are covered in Chrome and Safari only.
 - Windows and Linux are on the roadmap.
 
 ## Next steps

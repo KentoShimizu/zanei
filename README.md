@@ -13,10 +13,13 @@
   </p>
 </div>
 
-Zanei (残映, *zan-ei*) records your computer activity as OS-level events, not screenshots,
+Zanei (残映, *zan-ei*) records your computer activity as OS-level events
 into a local SQLite store. AI agents read it back through the CLI or an MCP server as
 timelines that are split into sessions and deduplicated. Zanei currently supports macOS
 only; Windows and Linux are planned.
+
+Zanei also records which app uses the microphone and when. On macOS 26 or later on Apple
+silicon, it can transcribe a call on the Mac, but only a call you accept.
 
 ## Privacy by default
 
@@ -26,6 +29,7 @@ only; Windows and Linux are planned.
 - Password fields are dropped at capture time. Chrome Incognito produces no URL events
   and no text bodies (window titles can remain).
 - Zanei never stores screenshots or video. When content snapshots are on, Zanei asks once for the macOS Screen Recording permission. If you grant it, Zanei reads a window's text from its pixels whenever Accessibility exposes too little of it: it captures that one window in memory, recognizes the text on this Mac with Apple Vision, keeps only the text and its on-screen layout (position and colors), and discards the image immediately. Images are never written to disk or sent anywhere. Without Screen Recording, this fallback is off.
+- Zanei never stores audio. For microphone use it records only which app and when. When an app keeps using the microphone for 5 seconds, Zanei asks whether to transcribe that call, and asks again for every call. Nothing is transcribed until you accept. Zanei then transcribes your microphone and the call's sound on this Mac. The sound stays in memory and is never written to disk or sent anywhere. Only the text is stored, and filters, pause, retention, and encryption apply to it. Calls in a browser are offered only in Chrome and Safari. What you say while muted can be transcribed, and in a browser call the sound of other tabs can be included. You need the other people's consent.
 - Events are deleted after 48 hours by default.
 - Encrypted at rest: the store is a SQLCipher database; the key lives in your login Keychain.
 
@@ -48,7 +52,9 @@ zanei start
 Grant the permissions macOS asks for. `zanei doctor --fix` opens the required settings panes.
 For missing Accessibility or Input Monitoring, it copies the app/executable path and reveals it
 in Finder for manual addition. For Automation, enable the recorder’s `Google Chrome` or `Safari`
-toggle; Automation alone does not copy a path or open Finder. Then:
+toggle; Automation alone does not copy a path or open Finder. On macOS 26 or later on Apple
+silicon, Zanei also asks for Microphone and System Audio Recording. Both are optional and used
+only for call transcription. Then:
 
 ```bash
 zanei stop && zanei start   # asks once whether to record typed text; default no

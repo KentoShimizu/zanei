@@ -43,7 +43,7 @@ description: zanei のコマンド、フラグ、共通の決まり、終了コ�
 
 | 変数 | 説明 |
 | --- | --- |
-| `ZANEI_STORE_KEY_FILE=<path>` | ストアの暗号鍵を、ログインキーチェーンの代わりにこのファイル（16 進数 64 文字）から読みます。ファイルやそのディレクトリがなければ、レコーダーが作ります（モード 0600）。ソースからビルドするときのための設定です。ad-hoc 署名はビルドのたびに変わるので、この設定がないとビルドごとにキーチェーンのダイアログが出ます。鍵がディスクに置かれるため、普段の利用には向きません |
+| `ZANEI_STORE_KEY_FILE=<path>` | ストアの暗号鍵を、ログインキーチェーンの代わりにこのファイル（16 進数 64 文字）から読みます。ファイルやそのディレクトリがなければ、レコーダーが作ります（モード 0600）。ソースからビルドするときのための設定です。アドホック署名はビルドのたびに変わるので、この設定がないとビルドごとにキーチェーンのダイアログが出ます。鍵がディスクに置かれるため、普段の利用には向きません |
 
 ## 共通規約
 
@@ -91,7 +91,7 @@ description: zanei のコマンド、フラグ、共通の決まり、終了コ�
 
 ## `doctor`
 
-レコーダーの状態と、TCC 権限（アクセシビリティ、入力監視、オートメーション）が付いているかを調べます。どの権限が必要かは、設定している記録の種類と内容の記録の設定で決まります。content snapshot が有効な間は、文字認識のフォールバックが使う画面収録の権限（任意）も表示します。通話を文字起こしできる Mac では、マイクとシステムオーディオ録音の権限（任意）も表示します。
+レコーダーの状態と、TCC 権限（アクセシビリティ、入力監視、オートメーション）が付いているかを調べます。どの権限が必要かは、設定している記録の種類と内容の記録の設定で決まります。コンテンツスナップショットが有効な間は、文字認識のフォールバックが使う画面収録の権限（任意）も表示します。通話を文字起こしできる Mac では、マイクとシステムオーディオ録音の権限（任意）も表示します。
 
 ```bash
 zanei doctor            # 人が読む形。足りない権限があれば、付け方とシステム設定のパネルを案内
@@ -106,7 +106,7 @@ zanei doctor --json     # エージェント向けの機械が読む形
 
 `--fix` は足りない権限のパネルを 1 つずつ開き、次のパネルを開く前に Return を待ちます。最後のパネルの後は待ちません。`--json --fix` と組み合わせても対話は残ります。先に JSON を出力し、必要な権限が足りなければ、そのあと同じ対話に入ります。そのため標準出力は JSON だけになりません。
 
-content snapshot が有効で、レコーダーが画面収録を未許可と報告しているときは、`--fix` は画面収録のパネルも開きます。必要な権限のパネルがあればその後に開き、なければ画面収録のパネルだけを開きます。このとき、入力監視と同じく `Zanei.app` のパスをコピーして Finder に表示します。
+コンテンツスナップショットが有効で、レコーダーが画面収録を未許可と報告しているときは、`--fix` は画面収録のパネルも開きます。必要な権限のパネルがあればその後に開き、なければ画面収録のパネルだけを開きます。このとき、入力監視と同じく `Zanei.app` のパスをコピーして Finder に表示します。
 
 - 必要な権限が 1 つでも足りなければ**終了コード 3** です。画面収録、マイク、システムオーディオ録音は任意の権限なので、終了コード 3 の原因になりません。
 - 入力監視（`input_monitoring`）が必要になるのは、`input.*` か `ui.click` を記録する設定のときです。
@@ -153,11 +153,11 @@ content snapshot が有効で、レコーダーが画面収録を未許可と報
 }
 ```
 
-各 capability の `state` は `available`、`action_required`、`deferred` のどれかで、`capture_screen` だけは `unavailable` にもなります。macOS での中身は内側の `detail` にあります。macOS の権限名、`granted` / `denied` / `not_determined` の状態、システム設定の URL、必要なら対象アプリの bundle ID が入ります。
+各ケイパビリティの `state` は `available`、`action_required`、`deferred` のどれかで、`capture_screen` だけは `unavailable` にもなります。macOS での中身は内側の `detail` にあります。macOS の権限名、`granted` / `denied` / `not_determined` の状態、システム設定の URL、必要なら対象アプリのバンドル ID が入ります。
 
 結果がレコーダーの新しい生存報告（[`status`](#status) の `heartbeat_freshness` が `fresh`）から来ていれば、`reported_by_recorder` は `true` です。生存報告がなければ、`doctor` は自分のプロセスで権限を調べて `false` にします。人向けの出力には、レコーダー自身の権限を見るには起動が必要だと書き添えます。
 
-`capture_screen` は、content snapshot の文字認識フォールバックが使う画面収録の権限です。報告するのはレコーダーだけで、`capture.content_snapshot` が有効なときに限ります。macOS 14 より前では `unavailable` です。いつも `required: false` で、`ok` にも終了コードにも影響しません。`doctor` が自分で調べると、レコーダーの代わりにターミナルの権限を見てしまいます。そのため、レコーダーが報告していないとき（新しい生存報告がないときを含む）はこの項目を出さず、人向けの出力ではフォールバックの状態を「不明」と表示します。人向けの出力は画面収録を任意の権限として示し、`OCR fallback off: Screen Recording not granted` や `OCR fallback unavailable: requires macOS 14` のようにフォールバックの状態を書きます。
+`capture_screen` は、コンテンツスナップショットの文字認識フォールバックが使う画面収録の権限です。報告するのはレコーダーだけで、`capture.content_snapshot` が有効なときに限ります。macOS 14 より前では `unavailable` です。いつも `required: false` で、`ok` にも終了コードにも影響しません。`doctor` が自分で調べると、レコーダーの代わりにターミナルの権限を見てしまいます。そのため、レコーダーが報告していないとき（新しい生存報告がないときを含む）はこの項目を出さず、人向けの出力ではフォールバックの状態を「不明」と表示します。人向けの出力は画面収録を任意の権限として示し、`OCR fallback off: Screen Recording not granted` や `OCR fallback unavailable: requires macOS 14` のようにフォールバックの状態を書きます。
 
 `meeting_availability` は、レコーダーが報告した通話の文字起こしの状態です。値は [`status --json`](#status) の `meeting.availability` と同じです。レコーダーが報告していなければ出しません。通話を文字起こしできる Mac では、人向けの出力に `microphone` と `system_audio` の行が入ります。それぞれ `granted` か `not_granted` で、任意の権限と示します。どちらかが足りないときは、許可のしかたを書きます。Zanei が動いている間に [`zanei meeting prepare`](#meeting) を実行します。確認が出なければ、システム設定の「マイク」か、「画面とシステムオーディオ録音」の「システムオーディオ録音のみ」で Zanei をオンにします。許可がなくても記録は動きます。使えないのは文字起こしだけです。
 
@@ -174,7 +174,7 @@ content snapshot が有効で、レコーダーが画面収録を未許可と報
 
 人向けの出力では、権限の表の後に `Store key: ...` の行が入ります。ストアがロックされていても `doctor` は失敗しません。鍵の状態を報告し、権限は自分のプロセスで調べます。
 
-### Recorder health
+### レコーダーヘルス
 
 `health.state` は、ストアのロックと保存されたレコーダーの状態から分かることだけで、次のように分けます。
 
@@ -194,7 +194,7 @@ content snapshot が有効で、レコーダーが画面収録を未許可と報
 | --- | --- | --- |
 | `state` | string | 上の表の状態 |
 | `degraded` | `object<string, string>` \| null | いまの不調を、部品の名前と理由の組で並べたもの。読めた状態がいまのレコーダーのものでなければ空。状態がない、または読めないときは null |
-| `collector_failures` | `object<string, integer>` \| null | collector ごとの失敗回数の累計。回復しても 0 に戻らない。状態がない、または読めないときは null |
+| `collector_failures` | `object<string, integer>` \| null | コレクターごとの失敗回数の累計。回復しても 0 に戻らない。状態がない、または読めないときは null |
 | `status_error` | string（ふだんは省略） | 選んだストアを確かめたとき、または状態を読んだときの失敗の詳細。`status_unreadable` のときだけ入る |
 
 人向けの出力では、`Store key:` の後に次の行が入ります。
@@ -213,7 +213,7 @@ content snapshot が有効で、レコーダーが画面収録を未許可と報
 
 手で `+` から追加するときは、バンドルから動かしていれば `Zanei.app` のパスを、バイナリを直接動かしていれば実行ファイルのパスをコピーします。Command-Shift-G（または `~` を 1 文字入力）でそのパスを選びます。手で追加したバンドルの行は残ります。設定と解除の流れは[権限ガイド](/ja/guides/permissions)を参照してください。
 
-Chrome のオートメーションが `not_determined` なら、前もって操作する必要はありません。Zanei が初めて Chrome に問い合わせるときに macOS が確認します。署名していないビルドや ad-hoc 署名のビルドでは、ビルドし直すと許可した権限がリセットされることも警告します。
+Chrome のオートメーションが `not_determined` なら、前もって操作する必要はありません。Zanei が初めて Chrome に問い合わせるときに macOS が確認します。署名していないビルドやアドホック署名のビルドでは、ビルドし直すと許可した権限がリセットされることも警告します。
 
 ## `start`
 
@@ -230,7 +230,7 @@ zanei start --paused     # 記録を止めた状態で起動し、`zanei resume`
 | `--foreground` | デーモンにせず手前で動かす |
 | `--paused` | 記録を止めた状態でレコーダーを起動する。止めるのをやめるには [`resume`](#resume) |
 | `--exit-on-stdin-eof` | `--foreground` が必要。親プロセスが stdin を閉じたら終了する。stdin がターミナルだと使えない |
-| `--host-events` | `--foreground` が必要。検知した通話の文字起こしの確認を Zanei でなく親プロセス（host）が出す。recorder は stdout に [host への出来事](#host-への出来事) を書く |
+| `--host-events` | `--foreground` が必要。検知した通話の文字起こしの確認は、親プロセス（ホスト）が出す。レコーダーは stdout に [ホストへの出来事](#ホストへの出来事) を書く |
 
 ### 起動を待つ流れ
 
@@ -248,7 +248,7 @@ zanei start --paused     # 記録を止めた状態で起動し、`zanei resume`
 
 ### 権限の確認
 
-レコーダーは起動のときに、必要なのに許可されていないアクセシビリティと入力監視を 1 回だけ求めます。content snapshot が有効なら、続けて画面収録（任意）を、許可されていなければ 1 回だけ求めます。画面収録は終了コードに影響しません（[権限ガイド](/ja/guides/permissions#画面収録)）。`transcript` が記録の種類にあり、`zanei-meeting` の helper が通話を文字起こしできる Mac だと報告したときは、macOS がまだ確認していないマイクとシステムオーディオ録音の許可も求め、言語のモデルを取得します。[`meeting prepare`](#meeting) と同じ動きです。この 2 つは任意の権限です。許可がなくても記録は続き、`start` は終了コード 3 で終わりません。ほかの Mac や helper がないときは、これ以上何も求めません。オートメーションは、Chrome に初めて Apple Event を送るときまで求めません。`--foreground` でも、手前のプロセスで同じように権限を求めます。
+レコーダーは起動のときに、必要なのに許可されていないアクセシビリティと入力監視を 1 回だけ求めます。コンテンツスナップショットが有効なら、続けて画面収録（任意）を、許可されていなければ 1 回だけ求めます。画面収録は終了コードに影響しません（[権限ガイド](/ja/guides/permissions#画面収録)）。`transcript` が記録の種類にあり、`zanei-meeting` のヘルパーが通話を文字起こしできる Mac だと報告したときは、macOS がまだ確認していないマイクとシステムオーディオ録音の許可も求め、言語のモデルを取得します。[`meeting prepare`](#meeting) と同じ動きです。この 2 つは任意の権限です。許可がなくても記録は続き、`start` は終了コード 3 で終わりません。ほかの Mac やヘルパーがないときは、これ以上何も求めません。オートメーションは、Chrome に初めて Apple Event を送るときまで求めません。`--foreground` でも、手前のプロセスで同じように権限を求めます。
 
 バックグラウンドの `start` は、生存報告が届いたあと、レコーダーの権限の確認が終わるまで 1 秒ごとに最大 20 秒読み直します。5 秒たつと、`--quiet` がなければ stderr に `Waiting for the recorder's permission check...` を 1 回だけ出します。
 
@@ -270,7 +270,7 @@ Record typed text and clipboard contents too? They stay in the local store like 
 
 `y` か `Y` のときだけ内容を記録します。Enter、それ以外の答え、EOF、読み取りのエラーは `false` を選びます。値は `config set` と同じ方法で保存し、ファイルのほかの部分はそのまま残します。そのあと `Text content will be recorded.` か `Text content stays off.` を出します。レコーダーを起動したあとに確認して `y` と答えたときは、`Restarting the recorder to apply text content capture...` を出して、stop と start でレコーダーを起動し直します。`false` は既定と同じなので起動し直しません。どちらの答えでもキーを書き込むので、確認は二度と出ません。
 
-答えたすぐあとに、`start` は content snapshot の案内を次のとおり出します。content snapshot を有効にするかは確認しません。
+答えたすぐあとに、`start` はコンテンツスナップショットの案内を次のとおり出します。コンテンツスナップショットを有効にするかは確認しません。
 
 ```text
 Content snapshots (text shown in apps you choose) are a separate opt-in. Choose the apps first
@@ -295,7 +295,7 @@ zanei config set capture.content_snapshot true.
 
 ### 一時停止した状態での起動
 
-`--paused` は、レコーダーのプロセスが動き出す前に一時停止をストアに書きます。そのため、起動してから [`pause`](#pause) するまでの間にイベントを記録してしまうことはありません。レコーダーはストアのロックを取る起動の処理でこの書き込みを読み、collector をどれも動かさずに立ち上がります。`--foreground` と一緒に使えます。ストア（と暗号鍵）がなければ作ります。
+`--paused` は、レコーダーのプロセスが動き出す前に一時停止をストアに書きます。そのため、起動してから [`pause`](#pause) するまでの間にイベントを記録してしまうことはありません。レコーダーはストアのロックを取る起動の処理でこの書き込みを読み、コレクターをどれも動かさずに立ち上がります。`--foreground` と一緒に使えます。ストア（と暗号鍵）がなければ作ります。
 
 一時停止しているかどうかは、ストアだけで決まります。`--paused` は launchd の登録には残りません。クラッシュのあと launchd が起動し直したレコーダーは、その時点のストアに従います。[`resume`](#resume) は `--paused` の一時停止もふつうに解除します。`--paused` は期限のない一時停止で、`pause` が作れる中でいちばん強いものです。そのため、ストアにすでにある一時停止を弱めることはありません。ほかのレコーダーがすでにストアを持っていると、`--paused` はそのレコーダーの一時停止の状態を変えずに**終了コード 1** で失敗します。
 
@@ -305,12 +305,12 @@ zanei config set capture.content_snapshot true.
 
 バックグラウンドの起動に成功すると、Zanei を launchd のバックグラウンド項目として登録したと表示します。macOS の通知が出たり、**ログイン項目と機能拡張**に表示されたりするのは正常です。
 
-### host への出来事
+### ホストへの出来事
 
 `--host-events` を付けると、stdout にはこの行（1 行 1 JSON）だけが出ます。`transcript` が
-[記録の源](/ja/reference/config#capture) にあるとき、app がマイクを 5 秒続けて使うと通話になります。
-ブラウザでは Chrome と Safari だけです。filter の除外、一時停止中、別の通話を確認中、
-[`status --json`](#status) の `meeting.availability` が `available` でない、のどれでもなければ確認を求めます。host は
+[記録の源](/ja/reference/config#capture) にあるとき、アプリがマイクを 5 秒続けて使うと通話になります。
+ブラウザでは Chrome と Safari だけです。フィルタの除外、一時停止中、別の通話を確認中、
+[`status --json`](#status) の `meeting.availability` が `available` でない、のどれでもなければ確認を求めます。ホストは
 [`meeting record`](#meeting) で答えます。
 
 ```json
@@ -321,13 +321,13 @@ zanei config set capture.content_snapshot true.
 {"type":"recording_stopped","call_id":"call_01JD…","reason":"user_stopped"}
 ```
 
-`site` はブラウザでの通話ならそのページの host です。`call_closed` は確認を消します。`expired`
+`site` はブラウザでの通話ならそのページのホストです。`call_closed` は確認を消します。`expired`
 （120 秒）のあとも通話は続き `record` は通ります。`call_ended`（マイクを 60 秒使っていない、または
-app が終了した）、`paused`、`excluded` のあとは通話は終わりです。`record_refused` の理由は
+アプリが終了した）、`paused`、`excluded` のあとは通話は終わりです。`record_refused` の理由は
 `not_active`、`excluded`、`paused`、`busy`、`permission_missing`、`unavailable`。通った `record` の
-あとは `recording` が文字起こしの開始、`recording_stopped` がその終わりで（`recording` の前に helper
+あとは `recording` が文字起こしの開始、`recording_stopped` がその終わりで（`recording` の前にヘルパー
 が失敗したときも出る）、理由は `transcript.stop` と同じです。その通話はそれ以後、確認も録音もしません。
-通話は recorder と一緒に終わります。
+通話はレコーダーと一緒に終わります。
 
 ## `stop`
 
@@ -399,7 +399,7 @@ zanei status --json
 }
 ```
 
-JSON には次のフィールドがいつも入ります。`integer` は 0 以上の整数です。表の「いまのレコーダー」は、ストアのロックを持っているレコーダーのことです。「生存報告」は、レコーダーが動いている間ストアに定期的に書く記録（heartbeat）です。
+JSON には次のフィールドがいつも入ります。`integer` は 0 以上の整数です。表の「いまのレコーダー」は、ストアのロックを持っているレコーダーのことです。「生存報告」は、レコーダーが動いている間ストアに定期的に書く記録（ハートビート）です。
 
 | フィールド | JSON 型 | 意味と `null` になる条件 |
 | --- | --- | --- |
@@ -413,7 +413,7 @@ JSON には次のフィールドがいつも入ります。`integer` は 0 以�
 | `uptime_s` | integer \| null | いまのレコーダーが起動してからの秒数。いなければ null |
 | `events_captured` | integer \| null | 記録したイベントの累計。データベースの中身を読めないときは null |
 | `events_dropped` | integer \| null | 記録するはずだったのに、詰まり、キューのあふれ、接続の切断などで実際に失われたイベントの累計。アプリに結びつけられず記録の対象にならない入力と、クラッシュや `SIGKILL` で書き出せずに失われた分は含まない。データベースの中身を読めないときは null |
-| `collector_failures` | `object<string, integer>` \| null | collector ごとの失敗回数の累計。空なら失敗の記録はない。データベースの中身を読めないときは null |
+| `collector_failures` | `object<string, integer>` \| null | コレクターごとの失敗回数の累計。空なら失敗の記録はない。データベースの中身を読めないときは null |
 | `last_event_ts` | string \| null | 最後のイベントの時刻（RFC3339）。イベントがないとき、またはデータベースの中身を読めないときは null |
 | `heartbeat_freshness` | `"fresh"` \| `"stale"` \| `"future"` \| `"missing"` \| null | 生存報告からの経過秒数（整数部）が 0〜15 なら `fresh`（このページでいう「新しい」）、15 より大きければ `stale`、時刻が時計より未来なら `future`、まだ書かれていなければ `missing`。データベースの中身を読めないときだけ null |
 | `heartbeat_age_s` | integer \| null | 生存報告からの経過秒数。未来の時刻なら 0。生存報告がないとき、またはデータベースの中身を読めないときは null |
@@ -428,9 +428,9 @@ JSON には次のフィールドがいつも入ります。`integer` は 0 以�
 | `store.retired_plaintext` | string[] | 暗号化へのアップグレードで脇に移した平文のストアのうち、まだ読み出しに含めているもの（古い順）。保持期間を過ぎると空になる。読めないものは飛ばし、`degraded.retired_store` に報告する |
 | `capture.sources` | `string[]` | 今の設定の記録の種類。null にならない |
 | `capture.text_content` | boolean | 今の設定で入力内容を記録するか。null にならない |
-| `capture.content_snapshot` | boolean | 今の設定で前面のウィンドウの content snapshot を記録するか。`capture.sources` とは別に決まる。null にならない |
+| `capture.content_snapshot` | boolean | 今の設定で前面のウィンドウのコンテンツスナップショットを記録するか。`capture.sources` とは別に決まる。null にならない |
 | `capture.ocr` | `"on"` \| `"off"` \| `"unavailable"` \| null | いまのレコーダーの新しい生存報告にある、文字認識フォールバックの状態。macOS 14 以降で画面収録が許可されていれば `on`、未許可なら `off`、レコーダーが `capture_screen` を `unavailable` と報告したら（macOS 14 より前）`unavailable`。`capture.content_snapshot` が false のとき、およびそうした生存報告がないなどでレコーダーが報告していないときは null。`permissions_ok` と `degraded` には入らない |
-| `meeting` | object \| null | 現在の owner と instance が一致する fresh heartbeat が報告した通話の文字起こしの状態。それ以外と、その recorder が報告しないときは null。`availability` は `"available"`、`microphone`・`audio_capture`・`speech_model` を並べた `{"action_required": [...]}`（[`meeting prepare`](#meeting) で解消）、または `os_too_old`・`no_apple_silicon`・`locale_unsupported`・`source_off`・`helper_unavailable`（`zanei-meeting` の helper が recorder の隣にない、または状態を返さない）のどれかを持つ `{"unavailable": <理由>}`。`state` は `"idle"`、`{"awaiting_consent": {call_id, app, expires_at}}`、`{"recording": {call_id, app, started_at}}` のどれかで、`app` は `{name, bundle_id}`。`permissions_ok` には含めない |
+| `meeting` | object \| null | 現在のオーナーとインスタンスが一致するフレッシュなハートビートが報告した通話の文字起こしの状態。それ以外と、そのレコーダーが報告しないときは null。`availability` は `"available"`、`microphone`・`audio_capture`・`speech_model` を並べた `{"action_required": [...]}`（[`meeting prepare`](#meeting) で解消）、または `os_too_old`・`no_apple_silicon`・`locale_unsupported`・`source_off`・`helper_unavailable`（`zanei-meeting` のヘルパーがレコーダーの隣にない、または状態を返さない）のどれかを持つ `{"unavailable": <理由>}`。`state` は `"idle"`、`{"awaiting_consent": {call_id, app, expires_at}}`、`{"recording": {call_id, app, started_at}}` のどれかで、`app` は `{name, bundle_id}`。`permissions_ok` には含めない |
 | `permissions_ok` | boolean | いまのレコーダーの新しい生存報告に権限の結果があれば、その値。結果がないとき、または生存報告が古い・未来の時刻・ないときは、CLI が自分のプロセスで調べた結果。null にならない |
 
 人向けの出力は、`--format` で選ぶ表とは別の、決まった行です。
@@ -479,7 +479,7 @@ zanei start
 
 ## `meeting`
 
-通話の文字起こしについての命令を、動いている recorder に送ります。文字起こしには [`capture.sources`](/ja/reference/config#capture) の `transcript` が要ります。recorder は通話を検知するたびに文字起こしを持ちかけ、これらのコマンドがそれに答えます。
+通話の文字起こしについての命令を、動いているレコーダーに送ります。文字起こしには [`capture.sources`](/ja/reference/config#capture) の `transcript` が要ります。レコーダーは通話を検知するたびに文字起こしを持ちかけ、これらのコマンドがそれに答えます。
 
 ```bash
 zanei meeting record <CALL_ID>   # この通話を文字起こしする
@@ -487,9 +487,9 @@ zanei meeting stop <CALL_ID>     # 文字起こしを止める
 zanei meeting prepare            # マイクとシステムオーディオの権限をたずね、言語のモデルを取得する
 ```
 
-`CALL_ID` は recorder が [`status --json`](#status)（`meeting.state`）と `transcript.*` event で示す `call_id` で、`call_` に ULID が続きます。それ以外は使用法エラー（code 2）です。コマンドは recorder への要求を積むだけで、recorder は 1 秒ほどで読みます。積んだ時点で code 0 で終わり、結果は待ちません。結果は `status` に出ます。`record` が通るのは、通話が続いていて文字起こしをしていないときだけです。`pause` と同じく recorder が動いている必要があり、ないときは何も積まずに **code 4** で終わります。
+`CALL_ID` はレコーダーが [`status --json`](#status)（`meeting.state`）と `transcript.*` イベントで示す `call_id` で、`call_` に ULID が続きます。それ以外は使用法エラー（コード 2）です。コマンドはレコーダーへの要求を積むだけで、レコーダーは 1 秒ほどで読みます。積んだ時点でコード 0 で終わり、結果は待ちません。結果は `status` に出ます。`record` が通るのは、通話が続いていて文字起こしをしていないときだけです。`pause` と同じくレコーダーが動いている必要があり、ないときは何も積まずに **コード 4** で終わります。
 
-[`--host-events`](#host-への出来事) なしでは、`zanei-meeting` の helper が自分のウィンドウで確認を出します。`prepare` は macOS がまだ確認していない権限の確認を出して言語のモデルを取得し、そのあと `status` に新しい availability が出ます。レコーダーは起動のたびに同じことをするので、`prepare` が要るのは、動いている間にもう一度確認を出したいときだけです。recorder が終わるとき（signal、`zanei stop`、親が stdin を閉じたとき）、文字起こしは helper の最後の文を受け取ってから理由 `shutdown` の `transcript.stop` で終わります。recorder が閉じられなかったものは、次の起動で理由 `interrupted` で閉じます。
+[`--host-events`](#ホストへの出来事) なしでは、`zanei-meeting` のヘルパーが自分のウィンドウで確認を出します。`prepare` は macOS がまだ確認していない権限の確認を出して言語のモデルを取得し、そのあと `status` に新しい `availability` が出ます。レコーダーは起動のたびに同じことをするので、`prepare` が要るのは、動いている間にもう一度確認を出したいときだけです。レコーダーが終わるとき（シグナル、`zanei stop`、親が stdin を閉じたとき）、文字起こしはヘルパーの最後の文を受け取ってから理由 `shutdown` の `transcript.stop` で終わります。レコーダーが閉じられなかったものは、次の起動で理由 `interrupted` で閉じます。
 
 ## `record`
 
@@ -521,13 +521,13 @@ zanei query --since 2h --app Safari --format json --limit 500
 | --- | --- |
 | `--since` / `--until` | 対象の範囲（既定は `--since 15m`） |
 | `--types <TYPE,...>` | イベント型で絞る（カンマ区切り。`browser.*` も使える） |
-| `--app <NAME>` / `--bundle-id <ID>` | アプリ名 / bundle ID で絞る |
+| `--app <NAME>` / `--bundle-id <ID>` | アプリ名 / バンドル ID で絞る |
 | `--limit <N>` | 最大の件数（既定は 500） |
 | `--format` | `jsonl`（既定）/ `json` / `table` |
 
 これらは読み出す結果を絞るだけで、何を記録するかは変えません（[フィルタ](/ja/guides/filters)を参照）。
 
-`--types` を省くと、`content.*` は返しません。snapshot の本文を読むときは `--types content.snapshot` か `--types content.*` を指定します。ほかの種類と一緒に並べて書けます。`--format json` の結果はイベントの配列です。この版が知らないイベント型がストアにあれば、その行は飛ばし、件数を stderr に警告として出します。警告はグローバルの `--quiet` で消せます。
+`--types` を省くと、`content.*` は返しません。スナップショットの本文を読むときは `--types content.snapshot` か `--types content.*` を指定します。ほかの種類と一緒に並べて書けます。`--format json` の結果はイベントの配列です。この版が知らないイベント型がストアにあれば、その行は飛ばし、件数を stderr に警告として出します。警告はグローバルの `--quiet` で消せます。
 
 ## `timeline`
 
@@ -564,9 +564,9 @@ Content snapshots: 3
 
 `--format json` では、同じ内容を `range`、`token_estimate`、`truncated`、`skipped_unknown_types`、`sessions` で表し、行動には同じ文言を使います。
 
-- JSON の各セッションには、0 でも `content_snapshots` が入ります。Markdown では件数が 0 でないときだけ、行動の後に `Content snapshots: N` を出します。snapshot の本文はどちらにも入りません。
+- JSON の各セッションには、0 でも `content_snapshots` が入ります。Markdown では件数が 0 でないときだけ、行動の後に `Content snapshots: N` を出します。スナップショットの本文はどちらにも入りません。
 - JSON の各セッションには `event_ids_truncated` がいつも入り、トークン数に余裕があれば最大 100 件の `event_ids` も入ります。上限に収まらないときは、セッションを削る前に `event_ids` を省きます。
-- snapshot しかない範囲や、最初のふつうのイベントより前の snapshot でも、行動とイベントの一覧が空のセッションを出します。
+- スナップショットしかない範囲や、最初のふつうのイベントより前のスナップショットでも、行動とイベントの一覧が空のセッションを出します。
 
 ## `export`
 
@@ -615,7 +615,7 @@ zanei purge --types content.* --bundle-id com.tinyspeck.slackmacgap
 | `--app <NAME>` / `--bundle-id <ID>` | 合うアプリのイベントだけを削除する。`--types` が必要で、2 つは同時に使えない |
 | `--all` | すべて削除する（確認あり）。ほかのフラグと同時に使えない |
 
-`--types` は `--before` と、アプリの指定 1 つと組み合わせられます。たとえば、あとから除外したアプリの snapshot だけを消せます。ほかの条件のない `--types '*'` はすべてを選ぶので、`--quiet` がなければ `--all` と同じ確認を求めます。`content.*` のように絞った指定では確認しません。試しに数えるだけの実行はありません。コマンドは、どの範囲を何件削除したかを表示します。
+`--types` は `--before` と、アプリの指定 1 つと組み合わせられます。たとえば、あとから除外したアプリのスナップショットだけを消せます。ほかの条件のない `--types '*'` はすべてを選ぶので、`--quiet` がなければ `--all` と同じ確認を求めます。`content.*` のように絞った指定では確認しません。試しに数えるだけの実行はありません。コマンドは、どの範囲を何件削除したかを表示します。
 
 ストアがなければ、`purge` は `Purged 0 events` を出し、ストアを作りません。暗号化へのアップグレードで脇に移した平文のストアも対象です。条件付きの削除では合う行を消し、`--all` ではファイルごと消します。
 
@@ -629,13 +629,13 @@ zanei apps slack
 zanei apps slack --json
 ```
 
-`QUERY` を付けると、名前か bundle ID に、大文字と小文字を区別せずにその文字列を含むものだけを出します。表の列は `NAME`、`BUNDLE ID`、`SOURCES`（`installed` / `running` / `recent`）、`LAST USED` です。最近使った順に並べ、次にほかの動いているアプリ、最後にインストール済みのアプリです。何も合わなくても終了コード 0 で、stderr に `No apps match "QUERY".` を出します。TCC 権限は要らず、デーモンが止まっていても使えます。
+`QUERY` を付けると、名前かバンドル ID に、大文字と小文字を区別せずにその文字列を含むものだけを出します。表の列は `NAME`、`BUNDLE ID`、`SOURCES`（`installed` / `running` / `recent`）、`LAST USED` です。最近使った順に並べ、次にほかの動いているアプリ、最後にインストール済みのアプリです。何も合わなくても終了コード 0 で、stderr に `No apps match "QUERY".` を出します。TCC 権限は要らず、デーモンが止まっていても使えます。
 
 `--json` は同じ順で `{ "apps": [{ "name", "bundle_id", "path", "installed", "running", "last_used" }], "recent_unavailable": null, "installed_unreadable": 0 }` を返します。ストアがない、または開けないときも、インストール済みと動いているアプリは出し、`recent_unavailable` に理由を入れます。`Info.plist` がない、読めない、形が正しくないアプリは飛ばし、その数を `installed_unreadable` に入れます。1 つ以上あれば、stderr に `warning: N app bundles could not be read` も出します。
 
 ## `filter`
 
-記録するときに効くフィルタを、3 つの範囲で管理します。すべてのイベントに効く `[filter]`、入力とクリップボードの本文に効く `[filter.text_content]`、snapshot に効く `[filter.content_snapshot]` です。コマンドの形は `zanei filter [<scope>] <list> add|remove [VALUE]` で、`<scope>` は省く（`[filter]`）、`text-content`、`content-snapshot` のどれかです。
+記録するときに効くフィルタを、3 つの範囲で管理します。すべてのイベントに効く `[filter]`、入力とクリップボードの本文に効く `[filter.text_content]`、スナップショットに効く `[filter.content_snapshot]` です。コマンドの形は `zanei filter [<scope>] <list> add|remove [VALUE]` で、`<scope>` は省く（`[filter]`）、`text-content`、`content-snapshot` のどれかです。
 
 ```bash
 zanei filter show
@@ -653,7 +653,7 @@ zanei filter content-snapshot exclude-app add FutureApp --unverified
 | `exclude-site` | `exclude_websites` | Chrome と Safari のこの URL のホストを除外する。どちらのモードでも効く |
 | `only-site` | `include_only_websites` | 空でなければ、Chrome と Safari のこの URL のホストだけを記録する |
 
-- アプリのリストの `add` には、表示名か bundle ID を渡します。[`zanei apps`](#apps) の候補と照らし合わせ、bundle ID が分かればそれを保存します。見つからない値は保存せず終了コード 2 で終わり、近い候補があれば示します。`--unverified` を付けると、見つからない値を警告付きで保存します。
+- アプリのリストの `add` には、表示名かバンドル ID を渡します。[`zanei apps`](#apps) の候補と照らし合わせ、バンドル ID が分かればそれを保存します。見つからない値は保存せず終了コード 2 で終わり、近い候補があれば示します。`--unverified` を付けると、見つからない値を警告付きで保存します。
 - 値なしの `add` は、最近使った順に番号を付けた一覧から選ぶ画面を開きます。ターミナルでないときや `--quiet` のときは値が必要で、省くと終了コード 2 です。`remove` は今のリストの中から探すので、アンインストールしたアプリの項目も消せます。
 - `filter show` は、3 つの範囲それぞれについて、アプリとサイトのモードと件数、表示名、見つからない項目の `(not installed)` を表示します。組み込みの除外も別に表示します。
 - 内容の 2 つの範囲は、既定で Safari、Firefox、Brave、Edge、Vivaldi、Arc を除外します。プライベートウィンドウを見分けられないためです。これらを `only-app` に足すときや `exclude-app` から外すときは、`--quiet` がなければ警告を出します。既定値は変えられます。
@@ -732,7 +732,7 @@ zanei mcp [--store <PATH>]
 
 ## `setup`
 
-エージェントに Zanei の使い方の指示と MCP の登録を設定します。CLI を実行できるエージェントには skill のファイルを置きます。Claude Desktop のチャットには MCP の登録だけをします。opencode の MCP の JSON は、自分で書き込めるように表示します。
+エージェントに Zanei の使い方の指示と MCP の登録を設定します。CLI を実行できるエージェントにはスキルのファイルを置きます。Claude Desktop のチャットには MCP の登録だけをします。opencode の MCP の JSON は、自分で書き込めるように表示します。
 
 ```bash
 zanei setup --agent claude            # SKILL.md を Claude Code の skill の場所に置き、MCP を登録

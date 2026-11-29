@@ -78,7 +78,7 @@ retention_hours = 48            # 既定では 48 時間で消える
 | `capture.content_snapshot` | TOML の真偽値。`config set` では `true` か `false` そのものだけ。有効にするときは今の範囲を表示して `[y/N]` で確認する（[CLI リファレンス](/ja/reference/cli#config)） |
 | `filter.exclude_apps`、`filter.include_only_apps` | 文字列。空でなく、前後に空白がなく、大文字と小文字を区別せずにリストの中で重ならないこと。すでにある値（大文字と小文字だけが違うものを含む）を `filter ... add` しても何も変わらない（終了コード 0） |
 | `filter.exclude_websites`、`filter.include_only_websites` | ドメイン名。空・空白・重なりの規則は上と同じ。末尾の `.` は 1 個まで。それを除いて全体で 253 バイト以下。ドットで区切った各部分は 1〜63 バイトの ASCII の英数字と `-` で、最初と最後は英数字。同梱した public suffix の一覧にある値（`com` など）も受け付けるが、`filter ... add` は `--quiet` がなければ警告を出す |
-| `filter.text_content.exclude_apps`、`filter.text_content.include_only_apps`、`filter.content_snapshot.exclude_apps`、`filter.content_snapshot.include_only_apps` | アプリのリストと同じ規則。2 つの `exclude_apps` の既定値は、全体の例にある Safari、Firefox、Brave、Edge、Vivaldi、Arc の bundle ID。ほかは `[]` |
+| `filter.text_content.exclude_apps`、`filter.text_content.include_only_apps`、`filter.content_snapshot.exclude_apps`、`filter.content_snapshot.include_only_apps` | アプリのリストと同じ規則。2 つの `exclude_apps` の既定値は、全体の例にある Safari、Firefox、Brave、Edge、Vivaldi、Arc のバンドル ID。ほかは `[]` |
 | `filter.text_content.exclude_websites`、`filter.text_content.include_only_websites`、`filter.content_snapshot.exclude_websites`、`filter.content_snapshot.include_only_websites` | ドメインのリストと同じ規則。4 つとも既定値は `[]` |
 | `filter.redactors` | `email`、`credit_card`、`token` のうち 0 個以上。重ねて書けない。`email` は選べるが既定では入らない |
 | `output.batch_interval_s`、`output.retention_hours` | 0 より大きい整数（`u64`） |
@@ -89,13 +89,13 @@ retention_hours = 48            # 既定では 48 時間で消える
 
 | キー | 既定値 | 説明 |
 | --- | --- | --- |
-| `sources` | `["app", "window", "ui", "input", "browser", "audio_input", "transcript"]` | 記録するイベントの種類。`browser` がなくても、対象の content snapshot を記録するとき、または `text_content` と `ui` か `input` を有効にしたときは、ブラウザのオートメーションの権限が要る。`window` だけなら要らない（[権限](/ja/guides/permissions)）。`audio_input` は、どのアプリが音声入力を使い始め、やめたか（`audio_input.start` / `audio_input.stop`、macOS 14 以降）を記録する。音は記録せず、権限も要らない。`transcript` は `transcript.*` を記録し、通話の文字起こしをオンにする。動くのは macOS 26 以降の Apple silicon で、マイクとシステムオーディオ録音の許可が要る。文字にするのは、通話ごとに確認して許可した通話だけ。ほかの Mac では何もせず、許可も求めない |
+| `sources` | `["app", "window", "ui", "input", "browser", "audio_input", "transcript"]` | 記録するイベントの種類。`browser` がなくても、対象のコンテンツスナップショットを記録するとき、または `text_content` と `ui` か `input` を有効にしたときは、ブラウザのオートメーションの権限が要る。`window` だけなら要らない（[権限](/ja/guides/permissions)）。`audio_input` は、どのアプリが音声入力を使い始め、やめたか（`audio_input.start` / `audio_input.stop`、macOS 14 以降）を記録する。音は記録せず、権限も要らない。`transcript` は `transcript.*` を記録し、通話の文字起こしをオンにする。動くのは macOS 26 以降の Apple silicon で、マイクとシステムオーディオ録音の許可が要る。文字にするのは、通話ごとに確認して許可した通話だけ。ほかの Mac では何もせず、許可も求めない |
 | `text_content` | `false` | 入力した内容（`ui.value`、`input.key`、クリップボードの中身）を記録するか。[プライバシーモデル](/ja/guides/privacy)を参照 |
-| `content_snapshot` | `false` | 前面のウィンドウに表示されたテキストを `content.snapshot` として記録するか。アクセシビリティから読み、画面収録が許可されていれば文字認識（OCR）でも読む（[プライバシーモデル](/ja/guides/privacy#content-snapshot-は-opt-in)）。`sources` とも `text_content` とも別に決まる。`sources` に `window` がなくても、有効にすればアクセシビリティの権限が要り、snapshot を記録する。変えたら再起動が必要 |
+| `content_snapshot` | `false` | 前面のウィンドウに表示されたテキストを `content.snapshot` として記録するか。アクセシビリティから読み、画面収録が許可されていれば文字認識（OCR）でも読む（[プライバシーモデル](/ja/guides/privacy#コンテンツスナップショットはオプトイン)）。`sources` とも `text_content` とも別に決まる。`sources` に `window` がなくても、有効にすればアクセシビリティの権限が要り、スナップショットを記録する。変えたら再起動が必要 |
 
 ## `[filter]`
 
-フィルタは、ストアに書く**前に**効きます。範囲は 3 つです。すべてのイベントに効く `[filter]`、入力とクリップボードの本文に効く `[filter.text_content]`、snapshot に効く `[filter.content_snapshot]` です。アプリとサイトそれぞれで、`include_only_*` が空でなければ指定したものだけを記録し、空ならそれ以外を記録します。`exclude_*` はどちらのときも先に効きます。
+フィルタは、ストアに書く**前に**効きます。範囲は 3 つです。すべてのイベントに効く `[filter]`、入力とクリップボードの本文に効く `[filter.text_content]`、スナップショットに効く `[filter.content_snapshot]` です。アプリとサイトそれぞれで、`include_only_*` が空でなければ指定したものだけを記録し、空ならそれ以外を記録します。`exclude_*` はどちらのときも先に効きます。
 
 判定の順は、組み込みの除外、`[filter]` のアプリとサイト、`[filter.text_content]`、`[filter.content_snapshot]` です。`[filter.text_content]` の範囲の外では、イベントと事実は残し、本文のフィールドを null にします。そのウィンドウだけ `capture.text_content = false` にしたのと同じです。`[filter.content_snapshot]` の範囲の外では、`content.snapshot` を作りません。サイトの規則は Chrome と Safari に効きます。詳しくは[フィルタガイド](/ja/guides/filters)を参照してください。リストは [`zanei filter`](/ja/reference/cli#filter) で管理します。
 

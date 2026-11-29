@@ -33,6 +33,10 @@ installed `Zanei.app` path, and reveals the app in Finder so you can add it with
 permission is missing, `start` exits with code 3 and the recorder keeps running so you can grant
 it. Automation, which lets Zanei read Chrome or Safari, is a separate dialog that appears the first time Zanei contacts that browser.
 
+On macOS 26 or later on Apple silicon, Zanei also asks for **Microphone** and **System Audio
+Recording**. Both are optional and used only for call transcription. Without them, recording goes
+on and `start` does not exit with code 3 (see [permissions](/guides/permissions#microphone-and-system-audio-recording)).
+
 </Step>
 <Step title="Restart and choose content capture">
 
@@ -90,6 +94,9 @@ Now you can ask your agent to "check what I was just working on and continue", a
   `zanei config set capture.text_content <true|false>` changes it).
 - Text shown in the frontmost window (content snapshots) is a separate opt-in and is not recorded by
   default; enable it with `zanei config set capture.content_snapshot true`.
+- Zanei records which app uses the microphone and when, never the sound. On macOS 26 or later on
+  Apple silicon, it asks whether to transcribe each call and stores only the text of the calls you
+  accept (see [call transcription](/guides/privacy#call-transcription)).
 - Events are deleted automatically after 48 hours by default (configurable in [settings](/reference/config)).
 - Apps and sites you don't want recorded can be excluded before they are written with
   [filters](/guides/filters); typed-text capture and content snapshots also accept their own

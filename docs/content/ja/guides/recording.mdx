@@ -57,7 +57,7 @@ zanei status --json   # agent やスクリプト向け
 
 動いている記録のプロセスがないと、`status` や `stop` は終了コード 4 で終わります。
 
-## recorder の不調を診断する
+## レコーダーの不調を診断する
 
 まず `zanei doctor` を実行します。`COLLECTOR HEALTH` の欄に、今の状態が出ます。`zanei doctor --json` では同じ情報が `health` に入ります。
 
@@ -66,7 +66,7 @@ zanei status --json   # agent やスクリプト向け
 - `doctor --json` の `health.degraded` と `status --json` の `degraded` は、今起きている不調だけを示します。
 - `collector_failures` は、これまでに失敗した回数の累計です。回復しても減りません。0 より大きくても、今も不調だとは限りません。
 
-不調の項目は、記録のプロセスが止まって今の状態がわからなくなったときにも消えます。各状態の意味と消える条件は [CLI リファレンス](/ja/reference/cli#recorder-health)にあります。
+不調の項目は、記録のプロセスが止まって今の状態がわからなくなったときにも消えます。各状態の意味と消える条件は [CLI リファレンス](/ja/reference/cli#レコーダーヘルス)にあります。
 
 ### ログのファイル
 
@@ -114,7 +114,7 @@ zanei resume
 
 ## データの扱い
 
-- 記録は手元の SQLite のファイル `~/.local/state/zanei/store.sqlite` にだけ保存します。場所は `--store` で変えられます。
+- 記録はこの Mac の SQLite のファイル `~/.local/state/zanei/store.sqlite` にだけ保存します。場所は `--store` で変えられます。
 - 既定では 48 時間より古いイベントを、起動時と定期的に消します。古いイベントは読み出しの結果にも出ません。期間は `retention_hours` で変えられます（[設定](/ja/reference/config)）。
 - 自分で消すときは `purge` を使います。
 

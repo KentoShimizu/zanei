@@ -3,7 +3,7 @@ title: MCP server
 description: Tools, output, errors, and registration of the read-only MCP (Model Context Protocol) server that zanei mcp runs.
 ---
 
-`zanei mcp` gives recorded activity to MCP clients: terminal agents (Claude Code, Codex, opencode, Hermes Agent) and chat clients that cannot run the CLI (Claude Desktop).
+With `zanei mcp`, MCP clients can read recorded activity. They include terminal agents (Claude Code, Codex, opencode, Hermes Agent) and chat clients that cannot run the CLI (Claude Desktop).
 
 ChatGPT is not one of them. Its connectors accept only remote HTTPS MCP servers, while `zanei mcp` is a local stdio process that opens no network connection of its own. Bridging it to a public URL would put the store on the network, so use [Codex](/agents/setup) for OpenAI agents. For what an agent does with the results it reads, see [security boundary](#security-boundary).
 

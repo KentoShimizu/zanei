@@ -15,6 +15,16 @@ Into one local SQLite file (`~/.local/state/zanei/store.sqlite`) and nowhere els
 
 Zanei never stores screenshots or video. When content snapshots are on, Zanei asks once for the macOS Screen Recording permission. If you grant it, Zanei reads a window's text from its pixels whenever Accessibility exposes too little of it: it captures that one window in memory, recognizes the text on this Mac with Apple Vision, keeps only the text and its on-screen layout (position and colors), and discards the image immediately. Images are never written to disk or sent anywhere. Without Screen Recording, this fallback is off. Content snapshots are a separate opt-in, and every snapshot rule applies to this fallback too. See the [privacy model](/guides/privacy#content-snapshots-are-opt-in) and the [Screen Recording permission](/guides/permissions#screen-recording).
 
+## Does it record audio?
+
+No. Zanei never stores audio. For microphone use it records only which app used it and when.
+
+On macOS 26 or later on Apple silicon, Zanei can transcribe a call. When an app keeps using the microphone for 5 seconds, Zanei asks whether to transcribe that call. Nothing is transcribed until you accept, and Zanei asks again for every call. It transcribes your microphone and the call's sound on this Mac. The sound stays in memory and is never written to disk or sent anywhere. Only the text is stored, and filters, pause, retention, and encryption apply to it. Calls in a browser are offered only in Chrome and Safari. See [call transcription](/guides/privacy#call-transcription).
+
+## What should I know before transcribing a call?
+
+In some call apps, what you say while muted is transcribed too. In a browser call, sound from the browser's other tabs and windows can end up in the transcript, including excluded sites and private windows. The other people see nothing on their screens. You need the other people's consent. To turn transcription off, remove `transcript` from `capture.sources` and run `zanei stop && zanei start`.
+
 ## Which apps can it read content snapshots from?
 
 Apps that expose useful text through macOS Accessibility. With Screen Recording granted, also apps that draw their own text and expose little of it to Accessibility, through the text-recognition fallback. That fallback relies on Accessibility to report the window's content elements, so a window that exposes none at all is not covered. Coverage varies by app and UI implementation; `zanei apps` lists candidates to choose from, but does not guarantee that an app exposes readable text. Snapshots cover the visible part of the frontmost window, not a document's complete contents. Safari, Firefox, Brave, Edge, Vivaldi, and Arc are excluded from snapshots by default because their private windows cannot be identified reliably. Website filters apply to Chrome and Safari. Other browsers can be controlled by app scope.
@@ -71,7 +81,7 @@ This is best effort:
 
 - Text typed and submitted, for example with Return, before Zanei reads the field can be lost. Text
   Zanei has already read is kept, even when the app clears the field after sending.
-- Input made before Zanei knows the field is not recorded as text. The first value Zanei reads is
+- Input made before Zanei finds the field is not recorded as text. The first value Zanei reads is
   the starting point.
 - Only the focused field is read this way, not other text shown in the window.
 

@@ -7,7 +7,7 @@ description: 記録した操作を読み出す 3 つのコマンド、timeline�
 
 | コマンド | 出てくるもの | 向いている使い道 |
 | --- | --- | --- |
-| [`timeline`](#timeline-で要約を読む) | セッションごとにまとめた要約。長さの上限を決められます | LLM や agent に渡す |
+| [`timeline`](#timeline-で要約を読む) | セッションごとにまとめた要約。長さの上限を決められます | LLM やエージェントに読ませる |
 | [`query`](#query-でイベントを探す) | 条件で絞った、記録したままのイベント | 細かく探す、確かめる、自分で処理する |
 | [`export`](#export-でまとめて書き出す) | 期間内の記録したままのイベントすべて | バックアップ、ほかのツールでの処理 |
 
@@ -36,7 +36,7 @@ zanei timeline --since 1d --token-budget 8000
 | フラグ | 説明 |
 | --- | --- |
 | `--since` / `--until` | 期間（既定は `--since 1h`） |
-| `--format` | `md`（既定、LLM が読みやすい Markdown）か `json`（構造化した形） |
+| `--format` | `md`（既定、Markdown）か `json`（構造化した形） |
 | `--token-budget <N>` | おおよそのトークン数の上限（既定は 4,000） |
 | `--granularity` | `coarse`（既定、セッション単位）か `fine`（操作単位まで） |
 
@@ -94,7 +94,7 @@ zanei query --since 1d --bundle-id com.google.Chrome --types "browser.*"
 | --- | --- |
 | `--since` / `--until` | 期間（既定は `--since 15m`） |
 | `--types` | [イベントの種類](/ja/reference/events)をカンマで区切って指定します。`browser.*` のように末尾を `*` にできます |
-| `--app` / `--bundle-id` | アプリの名前か bundle ID で絞ります |
+| `--app` / `--bundle-id` | アプリの名前かバンドル ID で絞ります |
 | `--limit <N>` | 最大の件数（既定は 500） |
 | `--format` | `jsonl`（既定）、`json`、`table` |
 
@@ -120,7 +120,7 @@ zanei export --since 24h --format jsonl --out dump.jsonl
 zanei timeline --since 2h --format md
 ```
 
-agent が、記録が動いているかを確かめます。
+エージェントが、記録が動いているかを確かめます。
 
 ```bash
 zanei status --json

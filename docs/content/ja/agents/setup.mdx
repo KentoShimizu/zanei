@@ -1,9 +1,9 @@
 ---
 title: セットアップ
-description: agent ごとに Zanei をつなぐ手順です。自動で設定できるものと、表示される手順に沿って自分で設定するものがあります。
+description: エージェントごとに Zanei をつなぐ手順です。自動で設定できるものと、表示される手順に沿って自分で設定するものがあります。
 ---
 
-Zanei が agent に渡す指示は、`skills/SKILL.md` の 1 つのファイルにまとまっています。`zanei setup` は、CLI を使うどの agent にも、このファイルを中身を変えずに置きます。MCP については、agent ごとの登録コマンドを表示します。設定ファイルに直接書き込むのは Claude Desktop だけです。opencode は、自分で書き込むための JSON を表示します。
+エージェント向けの指示は `skills/SKILL.md` の 1 つのファイルにまとまっています。`zanei setup` は、CLI を使うどのエージェントにも、このファイルを中身を変えずに置きます。MCP については、エージェントごとの登録コマンドを表示します。設定ファイルに直接書き込むのは Claude Desktop だけです。opencode は、自分で書き込むための JSON を表示します。
 
 ```bash
 zanei setup --agent <claude|codex|opencode|hermes|pi|claude-desktop> [--scope project|user] [--print]
@@ -11,7 +11,7 @@ zanei setup --agent <claude|codex|opencode|hermes|pi|claude-desktop> [--scope pr
 
 `--scope` の既定は `project` で、今いるプロジェクトに設定します。`--print` を付けると、ファイルを書き込まずに予定の変更だけを表示します。詳しくは [`setup` の CLI リファレンス](/ja/reference/cli#setup)を参照してください。
 
-## agent ごとの設定
+## エージェントごとの設定
 
 <Tabs param="agent">
 <Tab title="Claude Code">
@@ -140,12 +140,12 @@ pi は MCP に対応していないので、`zanei mcp` は登録しません。
 </Tab>
 </Tabs>
 
-ここにない agent でも MCP に対応していれば、その agent の MCP の設定で `zanei mcp` を stdio のサーバーとして登録してください。JSON の形は Claude Desktop の例と同じです。
+ここにないエージェントでも MCP に対応していれば、そのエージェントの MCP の設定で `zanei mcp` を stdio のサーバーとして登録してください。JSON の形は Claude Desktop の例と同じです。
 
 ## 動くか確かめる
 
-1. `zanei status` で記録が動いていることを確かめます。agent も `get_status` で確かめられます。
-2. agent に *「直近 1 時間で何をしていたか確認して」* のように頼みます。
-3. agent が `get_timeline`（MCP）か `zanei timeline`（CLI）を呼び、実際の作業をもとに答えればつながっています。
+1. `zanei status` で記録が動いていることを確かめます。エージェントも `get_status` で確かめられます。
+2. エージェントに *「直近 1 時間で何をしていたか確認して」* のように頼みます。
+3. エージェントが `get_timeline`（MCP）か `zanei timeline`（CLI）を呼び、実際の作業をもとに答えればつながっています。
 
-agent が記録が動いていないと言ったら、`zanei start` を実行します。終了コード 3 で終わった場合は、記録のプロセスは起動していますが、権限が足りません。表示された手順で許可してから `zanei stop && zanei start` を実行し、`zanei doctor` で確かめてください（[権限ガイド](/ja/guides/permissions)）。
+エージェントが記録が動いていないと言ったら、`zanei start` を実行します。終了コード 3 で終わった場合は、記録のプロセスは起動していますが、権限が足りません。表示された手順で許可してから `zanei stop && zanei start` を実行し、`zanei doctor` で確かめてください（[権限ガイド](/ja/guides/permissions)）。
