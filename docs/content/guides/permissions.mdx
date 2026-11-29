@@ -33,7 +33,7 @@ Screen Recording is optional and used only while `capture.content_snapshot` is o
 
 ## Microphone and System Audio Recording
 
-These two permissions are optional. Zanei uses them only to transcribe calls (`transcript` in `capture.sources`, on by default). The microphone gives your voice, and System Audio Recording gives the sound of the call app. They are asked for only on macOS 26 or later on Apple silicon, with the `zanei-meeting` helper that comes with `Zanei.app`.
+These two permissions are optional. Zanei uses them only to transcribe calls (`transcript` in `capture.sources`, on by default). Microphone covers your voice; System Audio Recording covers the call app's sound. They are asked for only on macOS 26 or later on Apple silicon, with the `zanei-meeting` helper that comes with `Zanei.app`.
 
 - At startup, the recorder asks for the ones macOS has not asked about yet. On other Macs, it asks for nothing.
 - Without them, recording goes on and `start` does not exit with code 3. Only transcription is unavailable. `zanei status` and `zanei doctor` show what is missing.

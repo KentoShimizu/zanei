@@ -230,7 +230,7 @@ zanei start --paused     # 記録を止めた状態で起動し、`zanei resume`
 | `--foreground` | デーモンにせず手前で動かす |
 | `--paused` | 記録を止めた状態でレコーダーを起動する。止めるのをやめるには [`resume`](#resume) |
 | `--exit-on-stdin-eof` | `--foreground` が必要。親プロセスが stdin を閉じたら終了する。stdin がターミナルだと使えない |
-| `--host-events` | `--foreground` が必要。検知した通話の文字起こしの確認を Zanei でなく親プロセス（ホスト）が出す。レコーダーは stdout に [ホストへの出来事](#ホストへの出来事) を書く |
+| `--host-events` | `--foreground` が必要。検知した通話の文字起こしの確認は、親プロセス（ホスト）が出す。レコーダーは stdout に [ホストへの出来事](#ホストへの出来事) を書く |
 
 ### 起動を待つ流れ
 

@@ -215,7 +215,7 @@ SQLite に書く処理は、設定の間隔、512 件、JSON にしたイベン�
 | `input.key.text` | いつも null | キーボード配列の入力ソースがそのまま出した文字を記録する（置き換えのあと）。アクセシビリティで保護されていない既知の欄と分からないとき、セキュア入力が有効なとき、入力モード型、入力ソースが分からないとき、本文を記録しない Chrome のウィンドウでは null |
 | `input.key.combo`（ショートカット） | **記録する** | 記録する |
 | `clipboard.copy.text` / `size_bytes` | いつも null | 認めた Command-C と結びついたときだけ記録する（置き換えのあと）。`origin` が `unknown` のとき、セキュア入力のとき、本文を記録しない Chrome のウィンドウでは null |
-| `clipboard.paste.text` / `size_bytes` | いつも null | セキュア入力が有効でなく、貼り付け先が保護されていない既知の欄のときだけ記録する（置き換えのあと）。本文を記録しない Chrome のウィンドウでは null |
+| `clipboard.paste.text` / `size_bytes` | いつも null | セキュアインプットが有効でなく、貼り付け先が保護されていない既知の欄のときだけ記録する（置き換えのあと）。本文を記録しない Chrome のウィンドウでは null |
 | `ui.value.value_len` | 記録する | 記録する |
 | `ui.value.data.text` | いつも null | 同じアプリの同じ要素への、記録したキー入力か貼り付けから 3 秒以内に増えた差分（置き換えのあと）。本文を記録しない Chrome のウィンドウでは null |
 | `window.title` / `tab_title` / `url` | 記録する（置き換えのあと） | 記録する |
