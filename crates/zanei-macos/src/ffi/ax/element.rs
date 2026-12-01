@@ -316,6 +316,16 @@ pub(super) fn window_snapshot(window: CfRef) -> Result<Option<NativeWindow>, Nat
     }))
 }
 
+/// The window the application `pid` reports as focused, frontmost or not: the window
+/// its focus events, and so the pages its browser registers, are attributed to.
+pub(crate) fn focused_window(pid: i32) -> Result<Option<NativeWindow>, NativeAxError> {
+    let application = create_application(pid)?;
+    copy_element(application.as_ptr(), "AXFocusedWindow")?
+        .map(|window| window_snapshot(window.as_ptr()))
+        .transpose()
+        .map(Option::flatten)
+}
+
 fn element_pid(element: CfRef) -> Result<Option<i32>, NativeAxError> {
     let mut pid = 0;
     let status = unsafe { AXUIElementGetPid(element, &raw mut pid) };

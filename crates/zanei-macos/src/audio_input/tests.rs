@@ -99,7 +99,7 @@ impl AudioInputSystem for FakeSystem {
         executable(pid)
     }
 
-    fn front_window(&self, pid: i64) -> Option<Window> {
+    fn focused_window(&self, pid: i64) -> Option<Window> {
         (pid == CHROME).then(|| Window {
             title: Some("Meet - Weekly".to_owned()),
             id: Some(7),

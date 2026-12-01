@@ -12,6 +12,7 @@ mod value_context;
 pub use crate::ffi::geometry::{AxFrame, AxPoint, AxSize};
 pub use crate::ffi::window_list::NativeWindow;
 pub(crate) use accessibility::ManualAccessibilityPolicy;
+pub(crate) use element::focused_window;
 pub(crate) use runtime::NativeAx;
 pub use snapshot::{
     SnapshotAttribute, SnapshotAttributeResult, SnapshotAttributeValue, SnapshotAxApplication,

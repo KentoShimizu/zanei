@@ -29,7 +29,7 @@ use zanei_core::{
 
 use crate::{
     CapturePolicy,
-    ffi::{audio_process, window_list, workspace::running_applications},
+    ffi::{audio_process, ax, workspace::running_applications},
     workspace::{ApplicationInfo, WorkspaceEvent},
 };
 
@@ -200,7 +200,8 @@ trait AudioInputSystem {
     fn input_processes(&self) -> Option<Vec<InputProcess>>;
     fn running_applications(&self) -> Vec<ApplicationInfo>;
     fn executable(&self, pid: i64) -> Option<PathBuf>;
-    fn front_window(&self, pid: i64) -> Option<Window>;
+    /// The window the app reports as focused, the one its pages are registered under.
+    fn focused_window(&self, pid: i64) -> Option<Window>;
     /// The page a browser window shows, for site rules, or `None` when the capture policy
     /// denies recording this use.
     fn capture_context(&self, app: &App, window: Option<&Window>) -> Option<CaptureContext>;
@@ -280,11 +281,23 @@ impl AudioInputSystem for NativeAudioInput {
         audio_process::executable_path(i32::try_from(pid).ok()?)
     }
 
-    fn front_window(&self, pid: i64) -> Option<Window> {
-        window_list::front_window(pid).map(|window| Window {
-            title: window.title,
-            id: window.id,
-        })
+    fn focused_window(&self, pid: i64) -> Option<Window> {
+        let pid = i32::try_from(pid).ok()?;
+        match ax::focused_window(pid) {
+            Ok(window) => window.map(|window| Window {
+                title: window.title,
+                id: window.id,
+            }),
+            Err(error) => {
+                crate::trace::trace!(
+                    "component=audio_input phase=focused_window action=error pid={} operation={} code={}",
+                    pid,
+                    error.operation(),
+                    error.code()
+                );
+                None
+            }
+        }
     }
 
     fn capture_context(&self, app: &App, window: Option<&Window>) -> Option<CaptureContext> {
@@ -427,7 +440,7 @@ fn record_current(system: &impl AudioInputSystem, uses: &Mutex<OpenUses>, output
         if uses.open.contains_key(&key) {
             continue;
         }
-        let window = app.pid.and_then(|pid| system.front_window(pid));
+        let window = app.pid.and_then(|pid| system.focused_window(pid));
         let Some(context) = system.capture_context(&app, window.as_ref()) else {
             // A denied use is open but unrecorded: no start, and the pipeline drops its
             // stop because no start was admitted.

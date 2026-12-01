@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The window of an `audio_input.start` is now the window the app reports as
+  focused through Accessibility, the window the app's other events name.
+  Before, it was the app's first window in the on-screen window list, which
+  in Chrome can be an invisible 1×1 window. Zanei then found no page for a
+  call in Chrome and did not offer to transcribe it. Without the
+  Accessibility permission a start has no window.
+
 ## 0.8.0 — 2026-11-29
 
 - Zanei records which app uses audio input, such as the microphone, and when:
