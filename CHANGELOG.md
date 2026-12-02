@@ -6,8 +6,11 @@
   focused through Accessibility, the window the app's other events name.
   Before, it was the app's first window in the on-screen window list, which
   in Chrome can be an invisible 1×1 window. Zanei then found no page for a
-  call in Chrome and did not offer to transcribe it. Without the
-  Accessibility permission a start has no window.
+  call in Chrome and did not offer to transcribe it. When the window cannot
+  be read, including without the Accessibility permission, Chrome and Safari
+  get no `audio_input` events until it can, because their starts are judged
+  by the page the window shows. Other apps' starts are recorded without a
+  window.
 
 ## 0.8.0 — 2026-11-29
 

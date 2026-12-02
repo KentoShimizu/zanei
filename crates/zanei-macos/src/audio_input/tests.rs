@@ -13,7 +13,7 @@ use zanei_collector::RawEvent;
 use zanei_core::schema::{App, CaptureContext, EmptyData, Event, EventData, Redaction, Window};
 
 use super::{
-    AudioInputSystem, InputProcess, OpenUses, Output, State, Wake, attribute, lock,
+    AudioInputSystem, InputProcess, OpenUses, Output, State, Wake, WindowUnread, attribute, lock,
     recorded_open_uses, run,
 };
 use crate::workspace::{ApplicationActivationPolicy, ApplicationInfo, WorkspaceEvent};
@@ -34,6 +34,8 @@ enum Step {
     Reconcile(Vec<InputProcess>),
     /// The audio service restarted; reinstalling listeners gives `listen`.
     Restart(Vec<InputProcess>, Result<(), String>),
+    /// Window reads start failing (`false`) or succeeding again, before the periodic check.
+    WindowsReadable(bool, Vec<InputProcess>),
     Lifecycle(WorkspaceEvent),
 }
 
@@ -41,6 +43,7 @@ struct FakeSystem {
     steps: VecDeque<Step>,
     current: Vec<InputProcess>,
     listen: Result<(), String>,
+    windows_readable: bool,
     lifecycle: SyncSender<WorkspaceEvent>,
     stop: Arc<AtomicBool>,
     events: Receiver<RawEvent>,
@@ -76,6 +79,11 @@ impl AudioInputSystem for FakeSystem {
                 self.listen = listen;
                 Wake::ServiceRestarted
             }
+            Some(Step::WindowsReadable(readable, processes)) => {
+                self.windows_readable = readable;
+                self.current = processes;
+                Wake::Reconcile
+            }
             Some(Step::Lifecycle(event)) => {
                 self.lifecycle.send(event).expect("lifecycle queue");
                 Wake::Quiet
@@ -99,11 +107,14 @@ impl AudioInputSystem for FakeSystem {
         executable(pid)
     }
 
-    fn focused_window(&self, pid: i64) -> Option<Window> {
-        (pid == CHROME).then(|| Window {
+    fn focused_window(&self, pid: i64) -> Result<Option<Window>, WindowUnread> {
+        if !self.windows_readable {
+            return Err(WindowUnread);
+        }
+        Ok((pid == CHROME).then(|| Window {
             title: Some("Meet - Weekly".to_owned()),
             id: Some(7),
-        })
+        }))
     }
 
     /// The capture policy denies the speech process; Chrome shows the meeting.
@@ -188,6 +199,7 @@ fn run_on(
         steps: steps.into(),
         current: initial,
         listen: Ok(()),
+        windows_readable: true,
         lifecycle: lifecycle_sender,
         stop: Arc::clone(&stop),
         events,
@@ -463,6 +475,41 @@ fn the_recorders_own_children_are_no_use() {
             vec![],
             vec!["audio_input.start zoom.us"],
             vec!["audio_input.stop zoom.us"],
+        ]
+    );
+}
+
+#[test]
+fn a_browser_use_waits_until_its_window_can_be_read() {
+    let in_use = || {
+        vec![
+            process(CHROME_HELPER, Some(CHROME)),
+            process(SLACK, Some(SLACK)),
+        ]
+    };
+
+    let batches = run_steps(
+        Vec::new(),
+        vec![
+            Step::WindowsReadable(false, in_use()),
+            Step::Reconcile(in_use()),
+            Step::WindowsReadable(true, in_use()),
+        ],
+        OpenUses::default(),
+    );
+
+    // Slack starts without a window. Chrome's use is judged by its window's page, so it
+    // writes nothing until the window is read, and is then judged and recorded.
+    assert_eq!(
+        batches,
+        [
+            vec![],
+            vec!["audio_input.start Slack"],
+            vec![],
+            vec![
+                "audio_input.start Google Chrome [Meet - Weekly] <https://meet.google.com/abc-defg-hij>"
+            ],
+            vec!["audio_input.stop Google Chrome", "audio_input.stop Slack"],
         ]
     );
 }
