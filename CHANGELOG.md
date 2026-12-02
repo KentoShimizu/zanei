@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.1 — 2026-12-03
 
 - The window of an `audio_input.start` is now the window the app reports as
   focused through Accessibility, the window the app's other events name.
