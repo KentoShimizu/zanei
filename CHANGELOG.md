@@ -6,11 +6,12 @@
   focused through Accessibility, the window the app's other events name.
   Before, it was the app's first window in the on-screen window list, which
   in Chrome can be an invisible 1×1 window. Zanei then found no page for a
-  call in Chrome and did not offer to transcribe it. When the window cannot
-  be read, including without the Accessibility permission, Chrome and Safari
-  get no `audio_input` events until it can, because their starts are judged
-  by the page the window shows. Other apps' starts are recorded without a
-  window.
+  call in Chrome and did not offer to transcribe it. Chrome and Safari
+  starts are judged by the page their window shows, so a start in these
+  browsers is written only once Zanei identifies the focused window; until
+  then the browser gets no `audio_input` events. Without the Accessibility
+  permission it is never identified. Other apps' starts are recorded with
+  whatever window is read, or none.
 
 ## 0.8.0 — 2026-11-29
 
