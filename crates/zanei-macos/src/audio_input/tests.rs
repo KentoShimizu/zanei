@@ -34,6 +34,8 @@ enum Step {
     Reconcile(Vec<InputProcess>),
     /// The audio service restarted; reinstalling listeners gives `listen`.
     Restart(Vec<InputProcess>, Result<(), String>),
+    /// Chrome's focused window as read from now on, before the periodic check.
+    ChromeWindow(Option<Window>, Vec<InputProcess>),
     Lifecycle(WorkspaceEvent),
 }
 
@@ -41,6 +43,7 @@ struct FakeSystem {
     steps: VecDeque<Step>,
     current: Vec<InputProcess>,
     listen: Result<(), String>,
+    chrome_window: Option<Window>,
     lifecycle: SyncSender<WorkspaceEvent>,
     stop: Arc<AtomicBool>,
     events: Receiver<RawEvent>,
@@ -76,6 +79,11 @@ impl AudioInputSystem for FakeSystem {
                 self.listen = listen;
                 Wake::ServiceRestarted
             }
+            Some(Step::ChromeWindow(window, processes)) => {
+                self.chrome_window = window;
+                self.current = processes;
+                Wake::Reconcile
+            }
             Some(Step::Lifecycle(event)) => {
                 self.lifecycle.send(event).expect("lifecycle queue");
                 Wake::Quiet
@@ -99,11 +107,10 @@ impl AudioInputSystem for FakeSystem {
         executable(pid)
     }
 
-    fn front_window(&self, pid: i64) -> Option<Window> {
-        (pid == CHROME).then(|| Window {
-            title: Some("Meet - Weekly".to_owned()),
-            id: Some(7),
-        })
+    fn focused_window(&self, pid: i64) -> Option<Window> {
+        (pid == CHROME)
+            .then(|| self.chrome_window.clone())
+            .flatten()
     }
 
     /// The capture policy denies the speech process; Chrome shows the meeting.
@@ -112,6 +119,13 @@ impl AudioInputSystem for FakeSystem {
             url: (app.pid == Some(CHROME)).then(|| MEET.into()),
             surface: None,
         })
+    }
+}
+
+fn meet_window() -> Window {
+    Window {
+        title: Some("Meet - Weekly".to_owned()),
+        id: Some(7),
     }
 }
 
@@ -188,6 +202,7 @@ fn run_on(
         steps: steps.into(),
         current: initial,
         listen: Ok(()),
+        chrome_window: Some(meet_window()),
         lifecycle: lifecycle_sender,
         stop: Arc::clone(&stop),
         events,
@@ -463,6 +478,49 @@ fn the_recorders_own_children_are_no_use() {
             vec![],
             vec!["audio_input.start zoom.us"],
             vec!["audio_input.stop zoom.us"],
+        ]
+    );
+}
+
+#[test]
+fn a_browser_use_waits_until_its_window_is_identified() {
+    let in_use = || {
+        vec![
+            process(CHROME_HELPER, Some(CHROME)),
+            process(SLACK, Some(SLACK)),
+        ]
+    };
+
+    let batches = run_steps(
+        Vec::new(),
+        vec![
+            // The read failed or the app reports no focused window.
+            Step::ChromeWindow(None, in_use()),
+            // A window that is not in the on-screen list has a title but no id.
+            Step::ChromeWindow(
+                Some(Window {
+                    id: None,
+                    ..meet_window()
+                }),
+                in_use(),
+            ),
+            Step::ChromeWindow(Some(meet_window()), in_use()),
+        ],
+        OpenUses::default(),
+    );
+
+    // Slack starts without a window. Chrome's use is judged by its window's page, so it
+    // writes nothing until the window is identified, and is then judged and recorded.
+    assert_eq!(
+        batches,
+        [
+            vec![],
+            vec!["audio_input.start Slack"],
+            vec![],
+            vec![
+                "audio_input.start Google Chrome [Meet - Weekly] <https://meet.google.com/abc-defg-hij>"
+            ],
+            vec!["audio_input.stop Google Chrome", "audio_input.stop Slack"],
         ]
     );
 }
